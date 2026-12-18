@@ -1,0 +1,33 @@
+# 账本数据与备份，绝不进仓库
+data/
+backup/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# 本地构建 / 打包产物
+*.exe
+*.zip
+*.tar
+*.tar.gz
+dist/
+build/
+*.spec
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 本地工具与记录
+.workbuddy/
+飞牛NAS部署/
+飞牛NAS部署.zip
+seed_data.py
+build_nas_package.py
+启动财务软件.bat
+
+# 系统文件
+.DS_Store
+Thumbs.db

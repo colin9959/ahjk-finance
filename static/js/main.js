@@ -1,0 +1,758 @@
+/* 入口：路由、公司切换、帮助、费用类型管理 */
+(function () {
+  'use strict';
+  const { api, esc, fmtNum, toast, ico, openModal, confirm, formModal, loadingHtml, fieldVal } = App;
+
+  const PAGE_META = {
+    ledger: { title: '流水表', render: (c) => App.Pages.ledger.render(c) },
+    reimburse: { title: '报销登记', render: (c) => App.Pages.reimburse.render(c) },
+    projects: { title: '项目编码库', render: (c) => App.Pages.projects.render(c) },
+    invoices: { title: '发票查询统计', render: (c) => App.Pages.invoices.render(c) },
+    parties: { title: '供应商库', render: (c) => App.Pages.parties.render(c) },
+    collections: { title: '项目回款统计', render: (c) => App.Pages.collections.render(c) },
+    guarantee: { title: '保证金查询', render: (c) => App.Pages.guarantee.render(c) },
+    summary: { title: '汇总查询统计', render: (c) => App.Pages.summary.render(c) },
+    types: { title: '费用类型管理', render: (c) => renderTypes(c) },
+  };
+  const PAGE_ORDER = ['ledger', 'reimburse', 'projects', 'invoices', 'parties', 'collections', 'guarantee', 'summary', 'types'];
+
+  let currentPage = '';
+
+  function renderCompanySelect() {
+    const sel = document.getElementById('company-select');
+    sel.innerHTML = App.state.companies.map((c) => `<option value="${c.id}" ${c.id === App.state.companyId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    sel.value = String(App.state.companyId);
+  }
+
+  function parseHash() {
+    const h = (location.hash || '').replace(/^#\/?/, '').split('?')[0].trim();
+    return PAGE_META[h] ? h : 'ledger';
+  }
+
+  function renderPage(page) {
+    currentPage = page;
+    const meta = PAGE_META[page];
+    document.querySelectorAll('.nav-item').forEach((el) => el.classList.toggle('active', el.dataset.page === page));
+    const crumb = document.getElementById('topbar-page');
+    if (crumb) crumb.textContent = meta.title;
+    document.title = meta.title + ' · 安徽交科';
+    const container = document.getElementById('page');
+    try {
+      const ret = meta.render(container);
+      if (ret && typeof ret.catch === 'function') {
+        ret.catch((e) => App.renderError(container, e));
+      }
+    } catch (e) {
+      App.renderError(container, e);
+    }
+  }
+
+  function onHashChange() {
+    const page = parseHash();
+    if (page === currentPage) return;
+    renderPage(page);
+  }
+
+  function resetAllPages() {
+    Object.keys(App.Pages).forEach((k) => { if (App.Pages[k] && typeof App.Pages[k].reset === 'function') App.Pages[k].reset(); });
+    if (typeof App.pagerReset === 'function') App.pagerReset();
+  }
+
+  async function switchCompany(cid) {
+    try {
+      const sel = document.getElementById('company-select');
+      sel.disabled = true;
+      await App.reloadBootstrap(cid);
+      resetAllPages();
+      renderCompanySelect();
+      renderPage(currentPage || parseHash());
+    } catch (e) {
+      toast(e.message || '切换公司失败', 'err');
+    } finally {
+      document.getElementById('company-select').disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------------ 帮助
+  function openHelp() {
+    App.openModal({
+      title: '使用说明',
+      size: 'lg',
+      html:
+        `<div class="notice info">${ico('info')}<div>本软件为本地运行的单机版，所有数据保存在程序目录下的 <b>data/finance.db</b> 文件中（SQLite），无需联网、不会上传。可在右上角账号菜单 →「自动备份」中设置定时自动备份（本机目录，可选上传到自己的 WebDAV 网盘）。</div></div>` +
+        `<div class="mini-title"><span>推荐使用流程</span><span class="line"></span></div>` +
+        `<div class="help-steps">` +
+        `<div class="help-step"><div class="n">STEP 01</div><div class="t">建公司与银行账户</div><div class="d">在“流水表”顶部点击“新增账户”，为每个银行分别建立账户（中行、建行、徽商银行等），每个账户单独建账、单独导出。</div></div>` +
+        `<div class="help-step"><div class="n">STEP 02</div><div class="t">导入银行流水</div><div class="d">“导入银行流水”支持 .xls / .xlsx / .csv，自动识别表头、摘要 / 用途 / 附言作为明细并推断费用类型；重复流水按“日期 + 交易方 + 金额”查重。</div></div>` +
+        `<div class="help-step"><div class="n">STEP 03</div><div class="t">项目编码与发票</div><div class="d">在“项目编码库”导入项目编码表；在“发票查询统计”用“识别发票 PDF”批量识别进项 / 销售发票，或在详情中勾选项目编码、补充合同与收款。</div></div>` +
+        `<div class="help-step"><div class="n">STEP 04</div><div class="t">付款与回款</div><div class="d">供应商库按进项发票销售方建立，查流水自动过滤往来、工程款，可手动查询流水关联并查看欠款金额；项目回款统计按购买方名称与流水交易方一致自动统计已收金额，也可手动查询流水关联。</div></div>` +
+        `<div class="help-step"><div class="n">STEP 05</div><div class="t">报销登记</div><div class="d">可导入日常流水表的“报销”工作表或手工登记；类型必须选择费用类类型，汇总时按支付日期并入对应费用小类。</div></div>` +
+        `<div class="help-step"><div class="n">STEP 06</div><div class="t">保证金与汇总导出</div><div class="d">保证金查询自动从流水表筛选“往来 + 明细含保证金”的支出流水，同交易方同金额的收入流水自动归为退回记录，可维护项目名称并查询勾选退回记录；模块 1–8 均可按时间区间导出 Excel，汇总查询统计按“大 / 小类 × 各银行账户 + 报销登记”矩阵展示。</div></div>` +
+        `</div>` +
+        `<div class="mini-title"><span>常见问题</span><span class="line"></span></div>` +
+        `<ul class="help-list">` +
+        `<li><b>删除流水为什么要点两次？</b>删除流水属于不可恢复操作：第一遍核对内容，第二遍确认“不可恢复”后才会真正删除，删除后账户余额自动重算。在“导入记录”中也可以整批撤销某次导入（同样两次确认）。</li>` +
+        `<li><b>导入已有流水表提示“冲突”怎么办？</b>日期、交易方、金额都相同的记录会被识别为冲突，弹出提示后可选择“覆盖已有记录”（更新明细 / 类型）或“跳过相同记录”。</li>` +
+        `<li><b>费用类型可以自己加吗？</b>可以。在左下角“费用类型管理”中新增、改名、调整大类或停用；改名会同步更新已使用该类型的流水与报销。</li>` +
+        `<li><b>汇总统计为什么有“资金往来”？</b>往来、贷款、还贷款、报销属于资金往来，不计入支出 / 收入合计，单独列示，避免与报销登记重复统计。</li>` +
+        `<li><b>数据在哪里？</b>程序目录下 <code>data/finance.db</code>。在右上角账号菜单 →「自动备份」里可以设置定时自动备份：每次按周期把数据库完整备份到本机 <code>data/backup</code>，勾选 WebDAV 后还会同时上传到自己的 WebDAV 网盘（坚果云、Nextcloud、NAS 等），超出保留份数的旧备份自动清理；也可以手动复制整个 <code>data</code> 文件夹。</li>` +
+        `</ul>`,
+      foot: `<button class="btn primary" type="button" data-close>知道了</button>`,
+    });
+  }
+
+  // ------------------------------------------------------------------ 自动备份（本机 + WebDAV）
+  function bkSize(n) {
+    n = Number(n || 0);
+    if (n >= 1048576) return (n / 1048576).toFixed(2) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  }
+
+  function openBackup() {
+    const state = { config: {}, logs: [], localFiles: [] };
+    let draft = {};
+    let clearPw = false;
+
+    const m = openModal({
+      title: '自动备份',
+      size: 'lg',
+      html: loadingHtml('正在读取备份设置…'),
+      foot:
+        `<button class="btn" type="button" data-close>关闭</button>` +
+        `<button class="btn soft" type="button" data-act="test">${ico('link')}测试 WebDAV</button>` +
+        `<button class="btn soft" type="button" data-act="run">${ico('cloud')}立即备份</button>` +
+        `<button class="btn primary" type="button" data-act="save">保存设置</button>`,
+    });
+
+    function currentCfg() {
+      return Object.assign({}, state.config || {}, draft);
+    }
+
+    function modeFieldsHtml(cfg) {
+      const mode = cfg.mode || 'interval';
+      const unitOpts = [['minute', '分钟'], ['hour', '小时'], ['day', '天']];
+      const wdOpts = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+      if (mode === 'daily') {
+        return `<div class="field"><label>每天备份时刻</label><input class="input" type="time" name="at_time" value="${esc(cfg.at_time || '03:00')}"></div>`;
+      }
+      if (mode === 'weekly') {
+        const wd = Number(cfg.weekday || 1);
+        return (
+          `<div class="field"><label>每周备份时间</label><div class="bk-inline">每 ` +
+          `<select class="select bk-unit" name="weekday">${wdOpts.map((l, i) => `<option value="${i + 1}" ${wd === i + 1 ? 'selected' : ''}>${l}</option>`).join('')}</select>` +
+          `<input class="input bk-time" type="time" name="at_time" value="${esc(cfg.at_time || '03:00')}"></div></div>`
+        );
+      }
+      return (
+        `<div class="field"><label>备份间隔</label><div class="bk-inline">每 ` +
+        `<input class="input bk-num" type="number" name="interval_value" min="1" max="3650" value="${esc(cfg.interval_value || 1)}">` +
+        `<select class="select bk-unit" name="interval_unit">${unitOpts.map(([v, l]) => `<option value="${v}" ${cfg.interval_unit === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` +
+        `<div class="hint">例如每 1 小时、每 6 小时、每 1 天（分钟最多 1440、小时最多 744、天最多 365）</div></div>`
+      );
+    }
+
+    function logsHtml(logs) {
+      if (!logs || !logs.length) return `<div class="bk-empty">还没有备份记录。保存设置后可点「立即备份」试一次。</div>`;
+      const stMap = { ok: ['ok', '成功'], partial: ['warn', '部分成功'], error: ['err', '失败'] };
+      return `<div class="bk-logs">` + logs.slice(0, 10).map((lg) => {
+        const st = stMap[lg.status] || ['warn', lg.status || '—'];
+        return (
+          `<div class="bk-log ${st[0]}">` +
+          `<div class="bk-log-top"><span class="bk-log-time">${esc(lg.time || '')}</span>` +
+          `<span class="bk-badge ${st[0]}">${st[1]}</span>` +
+          `<span class="bk-log-tag">${lg.trigger === 'auto' ? '自动' : '手动'}</span>` +
+          `<span class="bk-log-msg">${esc(lg.message || '')}</span></div>` +
+          (lg.file ? `<div class="bk-log-sub">${esc(lg.file)}${lg.size ? ' · ' + bkSize(lg.size) : ''}${lg.dir ? ' · ' + esc(lg.dir) : ''}</div>` : '') +
+          `</div>`
+        );
+      }).join('') + `</div>`;
+    }
+
+    function filesHtml(files) {
+      if (!files || !files.length) return `<div class="bk-empty">本机备份目录里还没有备份文件。</div>`;
+      return `<div class="bk-files">` + files.slice(0, 8).map((f) =>
+        `<span class="bk-file">${esc(f.name)} <i>${bkSize(f.size)}</i></span>`
+      ).join('') + `</div>`;
+    }
+
+    function collect() {
+      const el = m.body;
+      const base = currentCfg();
+      const val = (name, fb) => {
+        const node = el.querySelector(`[name="${name}"]`);
+        if (!node) return fb;
+        const v = node.value == null ? '' : String(node.value).trim();
+        return v === '' ? fb : v;
+      };
+      const raw = (name) => {
+        const node = el.querySelector(`[name="${name}"]`);
+        return node ? String(node.value == null ? '' : node.value) : '';
+      };
+      const chk = (name, fb) => {
+        const node = el.querySelector(`[name="${name}"]`);
+        return node ? !!node.checked : fb;
+      };
+      return {
+        enabled: chk('enabled', !!base.enabled),
+        mode: val('mode', base.mode || 'interval'),
+        interval_value: val('interval_value', base.interval_value != null ? base.interval_value : 1),
+        interval_unit: val('interval_unit', base.interval_unit || 'day'),
+        at_time: val('at_time', base.at_time || '03:00'),
+        weekday: val('weekday', base.weekday || 1),
+        keep: val('keep', base.keep || 10),
+        local_dir: raw('local_dir'),
+        webdav_enabled: chk('webdav_enabled', !!base.webdav_enabled),
+        webdav_url: raw('webdav_url').trim(),
+        webdav_username: raw('webdav_username').trim(),
+        webdav_password: raw('webdav_password'),
+        clear_webdav_password: chk('clear_webdav_password', false),
+        webdav_dir: raw('webdav_dir').trim(),
+        webdav_keep: val('webdav_keep', base.webdav_keep || 10),
+      };
+    }
+
+    function render() {
+      const cfg = state.config || {};
+      const last = state.logs && state.logs[0];
+      const lastSt = last ? ({ ok: '成功', partial: '部分成功', error: '失败' }[last.status] || last.status) : '';
+      const nextText = cfg.enabled
+        ? `自动备份已启用 · ${esc(cfg.mode_label || '')}${cfg.next_run ? ` · 下次执行：<b>${esc(cfg.next_run)}</b>` : ''}`
+        : '自动备份未启用（仍可点击下方「立即备份」手动备份）';
+      const lastText = last
+        ? `<div class="bk-last-line">上次备份：${esc(last.time || '')} · ${last.trigger === 'auto' ? '自动' : '手动'} · ${esc(lastSt)}</div>` +
+          `<div class="bk-last-msg ${last.status === 'ok' ? '' : 'warn'}">${esc(last.message || '')}</div>`
+        : `<div class="bk-last-line">还没有备份记录</div>`;
+      const body =
+        `<div class="notice info">${ico('info')}<div>自动备份会把数据库 <b>finance.db</b> 完整备份到本机目录（默认 <code>data/backup</code>，即 NAS 容器内的 <code>/data/backup</code>）；勾选 WebDAV 后，每次备份还会同时上传到你的 WebDAV 网盘（坚果云、Nextcloud、群晖 / 飞牛 WebDAV 等），超出保留份数的旧备份自动清理。备份过程不停服务、不影响正常记账。</div></div>` +
+        `<div class="bk-status">${ico('clock')}<div><div class="bk-status-line">${nextText}</div>${lastText}</div></div>` +
+        `<div class="mini-title"><span>备份设置</span><span class="line"></span></div>` +
+        `<div class="form-grid">` +
+        `<div class="field"><label>自动备份</label><label class="check-line"><input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''}> 启用自动备份（按下方周期定时执行）</label></div>` +
+        `<div class="field"><label>备份周期</label><select class="select" name="mode">` +
+        `<option value="interval" ${cfg.mode === 'interval' ? 'selected' : ''}>按间隔（每 N 分钟 / 小时 / 天）</option>` +
+        `<option value="daily" ${cfg.mode === 'daily' ? 'selected' : ''}>每天固定时刻</option>` +
+        `<option value="weekly" ${cfg.mode === 'weekly' ? 'selected' : ''}>每周固定时刻</option>` +
+        `</select></div>` +
+        `<div class="span-2" id="bk-mode-fields"><div class="form-grid">${modeFieldsHtml(cfg)}</div></div>` +
+        `<div class="field"><label>本机保留份数</label><input class="input" type="number" name="keep" min="1" max="200" value="${esc(cfg.keep || 10)}"><div class="hint">超出份数自动删除最旧的（1–200）</div></div>` +
+        `<div class="field"><label>本机备份目录</label><input class="input" name="local_dir" value="${esc(cfg.local_dir || '')}" placeholder="${esc(cfg.local_dir_effective || 'data/backup')}"><div class="hint">留空使用默认目录：${esc(cfg.local_dir_effective || 'data/backup')}</div></div>` +
+        `</div>` +
+        `<div class="mini-title"><span>WebDAV 远程备份（可选）</span><span class="line"></span></div>` +
+        `<div class="form-grid">` +
+        `<div class="field span-2"><label>WebDAV 地址</label><input class="input" name="webdav_url" value="${esc(cfg.webdav_url || '')}" placeholder="https://dav.jianguoyun.com/dav/ 或 https://你的域名/webdav"></div>` +
+        `<div class="field"><label>用户名</label><input class="input" name="webdav_username" value="${esc(cfg.webdav_username || '')}" autocomplete="off" placeholder="WebDAV 账号"></div>` +
+        `<div class="field"><label>密码 / 应用密码</label><input class="input" type="password" name="webdav_password" value="" draggable="false" placeholder="${cfg.webdav_password_set ? '已保存密码，留空表示不修改' : '请输入密码（坚果云请填应用密码）'}" autocomplete="new-password">` +
+        (cfg.webdav_password_set ? `<label class="check-line bk-clear-pw"><input type="checkbox" name="clear_webdav_password" ${clearPw ? 'checked' : ''}> 清除已保存的 WebDAV 密码</label>` : '') +
+        `</div>` +
+        `<div class="field"><label>远程目录</label><input class="input" name="webdav_dir" value="${esc(cfg.webdav_dir || 'ahjk-finance-backup')}" placeholder="ahjk-finance-backup"><div class="hint">相对 WebDAV 地址的目录，不存在会自动创建</div></div>` +
+        `<div class="field"><label>远程保留份数</label><input class="input" type="number" name="webdav_keep" min="1" max="200" value="${esc(cfg.webdav_keep || 10)}"><div class="hint">只清理本软件上传的旧备份（1–200）</div></div>` +
+        `<div class="field span-2"><label class="check-line"><input type="checkbox" name="webdav_enabled" ${cfg.webdav_enabled ? 'checked' : ''}> 每次备份（自动 / 手动）同时上传到 WebDAV</label></div>` +
+        `<div class="field span-2"><div class="bk-test-row"><button class="btn soft" type="button" data-act="test2">${ico('link')}测试 WebDAV 连接</button><span class="bk-test-msg" id="bk-test-msg"></span></div></div>` +
+        `</div>` +
+        `<div class="mini-title"><span>最近的备份记录</span><span class="line"></span></div>` +
+        `<div id="bk-logs">${logsHtml(state.logs)}</div>` +
+        `<div class="mini-title"><span>本机已有备份（最近 8 份）</span><span class="line"></span></div>` +
+        `<div id="bk-files">${filesHtml(state.localFiles)}</div>`;
+      m.setBody(body);
+
+      const modeSel = m.body.querySelector('[name="mode"]');
+      if (modeSel) modeSel.addEventListener('change', () => {
+        draft = Object.assign({}, draft, collect(), { mode: modeSel.value });
+        const box = m.body.querySelector('#bk-mode-fields');
+        if (box) box.innerHTML = `<div class="form-grid">${modeFieldsHtml(currentCfg())}</div>`;
+      });
+      const clr = m.body.querySelector('[name="clear_webdav_password"]');
+      if (clr) clr.addEventListener('change', () => { clearPw = !!clr.checked; });
+      const test2 = m.body.querySelector('[data-act="test2"]');
+      if (test2) test2.addEventListener('click', () => runTest(test2));
+    }
+
+    async function reload() {
+      const res = await api('/api/backup/config');
+      state.config = res.config || {};
+      state.logs = res.logs || [];
+      state.localFiles = res.local_files || [];
+      draft = {};
+      clearPw = false;
+    }
+
+    async function runTest(btn) {
+      const msg = m.body.querySelector('#bk-test-msg');
+      const p = collect();
+      btn.disabled = true;
+      if (msg) { msg.className = 'bk-test-msg'; msg.textContent = '正在测试连接…'; }
+      try {
+        const res = await api('/api/backup/test-webdav', {
+          method: 'POST',
+          body: {
+            webdav_url: p.webdav_url, webdav_username: p.webdav_username,
+            webdav_password: p.webdav_password, clear_webdav_password: p.clear_webdav_password,
+            webdav_dir: p.webdav_dir,
+          },
+        });
+        if (msg) { msg.className = 'bk-test-msg ok'; msg.textContent = res.message || '连接成功'; }
+        toast(res.message || 'WebDAV 连接成功', 'ok');
+      } catch (e) {
+        if (msg) { msg.className = 'bk-test-msg err'; msg.textContent = e.message || '连接失败'; }
+        toast(e.message || 'WebDAV 连接失败', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    const btnSave = m.foot.querySelector('[data-act="save"]');
+    const btnRun = m.foot.querySelector('[data-act="run"]');
+    const btnTest = m.foot.querySelector('[data-act="test"]');
+
+    btnTest.addEventListener('click', () => runTest(btnTest));
+
+    btnSave.addEventListener('click', async () => {
+      btnSave.disabled = true;
+      try {
+        await api('/api/backup/config', { method: 'POST', body: collect() });
+        toast('备份设置已保存', 'ok');
+        await reload();
+        render();
+      } catch (e) {
+        toast(e.message || '保存失败', 'err');
+      } finally {
+        btnSave.disabled = false;
+      }
+    });
+
+    btnRun.addEventListener('click', async () => {
+      const prev = btnRun.innerHTML;
+      btnRun.disabled = true;
+      btnRun.innerHTML = '<span class="spinner sm"></span>正在备份…';
+      try {
+        await api('/api/backup/config', { method: 'POST', body: collect() });
+        const res = await api('/api/backup/run', { method: 'POST', body: {} });
+        toast(res.message || '备份成功', res.status === 'ok' ? 'ok' : 'warn');
+        await reload();
+        render();
+      } catch (e) {
+        toast(e.message || '备份失败', 'err');
+        try { await reload(); render(); } catch (e2) { /* ignore */ }
+      } finally {
+        btnRun.disabled = false;
+        btnRun.innerHTML = prev;
+      }
+    });
+
+    (async () => {
+      try {
+        await reload();
+        render();
+      } catch (e) {
+        m.setBody(`<div class="notice danger">${ico('alert')}<div>${esc(e.message || '读取备份设置失败')}</div></div>`);
+        m.setFoot(`<button class="btn" type="button" data-close>关闭</button>`);
+        const b = m.foot.querySelector('[data-close]');
+        if (b) b.addEventListener('click', () => m.close());
+      }
+    })();
+  }
+
+  // ------------------------------------------------------------------ 费用类型管理 / 公司管理
+  async function renderTypes(container) {
+    container.innerHTML = loadingHtml('正在加载费用类型…');
+    try { await App.reloadBootstrap(); } catch (e) { App.renderError(container, e); return; }
+    renderCompanySelect();
+    paintTypes(container);
+  }
+
+  function paintTypes(container) {
+    const company = App.company() || { id: App.state.companyId, name: '' };
+    const types = App.state.feeTypes || [];
+    const accounts = App.state.accounts || [];
+
+    const groupHtml = (title, arr, colorCls) => {
+      if (!arr.length) return '';
+      return (
+        `<div class="type-group"><div class="tg-head"><div class="tg-name"><span class="badge ${colorCls}">${esc(title)}</span><span class="small muted">${arr.length} 个类型</span></div></div>` +
+        `<div class="tg-items">` +
+        arr.map((t) =>
+          `<span class="type-chip ${t.active ? '' : 'off'}" title="${esc(t.category)} · ${App.DIR_LABEL[t.direction] || ''}">` +
+          `${esc(t.name)}${t.active ? '' : '<span class="tg-flag">已停用</span>'}` +
+          `<button type="button" data-edit-type="${t.id}" title="编辑">${ico('edit')}</button>` +
+          `<button type="button" data-toggle-type="${t.id}" title="${t.active ? '停用（历史记录保留并继续统计）' : '启用'}">${ico(t.active ? 'close' : 'check')}</button>` +
+          `<button type="button" class="del" data-del-type="${t.id}" title="删除">${ico('trash')}</button>` +
+          `</span>`
+        ).join('') +
+        `</div></div>`
+      );
+    };
+
+    let groupsHtml = '';
+    App.EXPENSE_CATS.forEach((cat, i) => {
+      groupsHtml += groupHtml(cat, types.filter((t) => t.direction === 'expense' && t.category === cat), 'cat-' + i);
+    });
+    groupsHtml += groupHtml('收入', types.filter((t) => t.direction === 'income'), 'income');
+    groupsHtml += groupHtml('资金往来', types.filter((t) => t.direction === 'neutral'), 'neutral');
+
+    container.innerHTML =
+      `<div class="page-head">` +
+      `<div><div class="page-title"><span class="num-tag">设置</span>费用类型管理</div>` +
+      `<div class="page-desc">费用类型决定流水与报销在“汇总查询统计”中的归类：支出类类型归入四大类之一（公司管理费 / 项目费用 / 车辆费用 / 其它费用），收入类计入收入统计，资金往来类（往来、贷款、还贷款、报销）不计入收支合计。可新增自定义类型、修改名称或大类、停用被使用的类型。</div></div>` +
+      `<div class="page-actions"><button class="btn primary" type="button" data-act="new-type">${ico('plus')}新增费用类型</button></div>` +
+      `</div>` +
+
+      `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>公司与银行账户</div><div class="card-sub">每个公司独立保存自己的账户、流水、项目、发票、报销与费用类型</div></div></div>` +
+      `<div class="card-body">` +
+      `<div class="row" style="align-items:flex-end;gap:10px;margin-bottom:14px">` +
+      `<div class="field" style="flex:1 1 280px;max-width:420px"><label>当前公司名称</label><input class="input" id="company-name-input" value="${esc(company.name)}" maxlength="80"></div>` +
+      `<button class="btn soft" type="button" data-act="rename-company">保存名称</button>` +
+      `<button class="btn" type="button" data-act="new-company">${ico('plus')}新建公司</button>` +
+      `</div>` +
+      (accounts.length
+        ? `<div class="table-wrap" style="border:1px solid var(--line);border-radius:11px"><table class="tbl"><thead><tr><th>开户银行</th><th>账户性质</th><th>账号</th><th class="num">期初余额</th><th class="num">当前余额</th><th class="num">流水笔数</th></tr></thead><tbody>` +
+          accounts.map((a) =>
+            `<tr><td class="nowrap"><span class="strong" style="font-weight:600">${esc(a.bank_name)}</span></td><td class="nowrap">${esc(a.account_name || '—')}</td><td class="mono nowrap">${esc(a.masked_no || '—')}</td>` +
+            `<td class="num">${fmtNum(a.opening_balance)}</td><td class="num">${fmtNum(a.current_balance)}</td><td class="num">${a.tx_count}</td></tr>`
+          ).join('') + `</tbody></table></div>`
+        : `<div class="notice info" style="margin-bottom:0">${ico('info')}<div>当前公司还没有银行账户，请到“流水表”页面点击“新增账户”。</div></div>`) +
+      `</div></div>` +
+
+      `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot" style="background:var(--gold)"></span>费用类型（${types.length} 个）</div><div class="card-sub">“已停用”的类型不会出现在新增选择列表中，但历史流水与报销仍保留并继续参与统计；改名会同步历史记录</div></div></div>` +
+      `<div class="card-body"><div class="type-grid">${groupsHtml || '<div class="muted">暂无费用类型</div>'}</div></div></div>`;
+
+    // 事件
+    container.querySelector('[data-act="new-type"]').addEventListener('click', () => typeModal(container, null));
+    const nameInput = container.querySelector('#company-name-input');
+    container.querySelector('[data-act="rename-company"]').addEventListener('click', async () => {
+      const nm = nameInput.value.trim();
+      if (!nm) { toast('请填写公司名称', 'warn'); return; }
+      if (nm === company.name) { toast('公司名称未变化', 'info'); return; }
+      try {
+        await api('/api/companies/' + company.id, { method: 'PUT', body: { name: nm } });
+        await App.reloadBootstrap();
+        renderCompanySelect();
+        toast('公司名称已更新', 'ok');
+        paintTypes(container);
+      } catch (e) { toast(e.message, 'err'); }
+    });
+    container.querySelector('[data-act="new-company"]').addEventListener('click', () => {
+      formModal({
+        title: '新建公司', size: 'sm',
+        html: `<div class="field"><label class="req">公司名称</label><input class="input" name="name" placeholder="填写公司全称" maxlength="80"></div>` +
+          `<div class="notice info" style="margin-top:12px;margin-bottom:0">${ico('info')}<div>新公司会自动创建默认的 29 个费用类型，不包含任何账户、流水与发票。创建后将自动切换到新公司。</div></div>`,
+        submitText: '创建并切换',
+        onSubmit: async (m) => {
+          const nm = fieldVal(m.el, 'name');
+          if (!nm) throw new Error('请填写公司名称');
+          const res = await api('/api/companies', { method: 'POST', body: { name: nm } });
+          await App.reloadBootstrap(res.company_id);
+          resetAllPages();
+          renderCompanySelect();
+          toast(`已创建并切换到「${nm}」`, 'ok');
+          paintTypes(container);
+        },
+      });
+    });
+    container.querySelectorAll('[data-edit-type]').forEach((b) => b.addEventListener('click', () => {
+      const t = types.find((x) => x.id === Number(b.dataset.editType));
+      if (t) typeModal(container, t);
+    }));
+    container.querySelectorAll('[data-toggle-type]').forEach((b) => b.addEventListener('click', async () => {
+      const t = types.find((x) => x.id === Number(b.dataset.toggleType));
+      if (!t) return;
+      try {
+        await api('/api/fee-types/' + t.id, { method: 'PUT', body: { active: t.active ? 0 : 1 } });
+        await App.reloadBootstrap();
+        toast(t.active ? `已停用「${t.name}」` : `已启用「${t.name}」`, 'ok');
+        paintTypes(container);
+      } catch (e) { toast(e.message, 'err'); }
+    }));
+    container.querySelectorAll('[data-del-type]').forEach((b) => b.addEventListener('click', () => {
+      const t = types.find((x) => x.id === Number(b.dataset.delType));
+      if (!t) return;
+      confirm({
+        title: '删除费用类型', danger: true, okText: '确认删除',
+        text: `确定删除费用类型「${esc(t.name)}」吗？<br>已被流水或报销使用的类型无法删除，可改为“停用”。`,
+        onOk: async () => {
+          await api('/api/fee-types/' + t.id, { method: 'DELETE' });
+          await App.reloadBootstrap();
+          toast('费用类型已删除', 'ok');
+          paintTypes(container);
+        },
+      });
+    }));
+  }
+
+  function typeModal(container, rec) {
+    const isEdit = !!rec;
+    const d = rec || { name: '', direction: 'expense', category: '公司管理费' };
+    const html =
+      `<div class="form-grid">` +
+      `<div class="field span-2"><label class="req">类型名称</label><input class="input" name="name" value="${esc(d.name)}" placeholder="例如：办公用费、材料费、咨询费" maxlength="30"></div>` +
+      `<div class="field"><label class="req">收支方向</label><select class="select" name="direction">` +
+      `<option value="expense" ${d.direction === 'expense' ? 'selected' : ''}>支出（归入四大费用类）</option>` +
+      `<option value="income" ${d.direction === 'income' ? 'selected' : ''}>收入（计入收入统计）</option>` +
+      `<option value="neutral" ${d.direction === 'neutral' ? 'selected' : ''}>资金往来（不计入收支合计）</option>` +
+      `</select></div>` +
+      `<div class="field"><label>所属大类（仅支出类型）</label><select class="select" name="category">${App.EXPENSE_CATS.map((c) => `<option value="${c}" ${d.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>` +
+      `</div>` +
+      `<div class="notice info" style="margin-top:14px;margin-bottom:0">${ico('info')}<div>改名会同步更新所有已使用该类型的流水与报销记录；修改大类会改变其在汇总统计中的归属。被使用中的类型不能删除，只能停用。</div></div>`;
+    const m = formModal({
+      title: isEdit ? `编辑费用类型 · ${esc(d.name)}` : '新增费用类型',
+      size: 'md',
+      html,
+      submitText: isEdit ? '保存修改' : '保存类型',
+      onMount: (el) => {
+        const dir = el.querySelector('[name="direction"]');
+        const cat = el.querySelector('[name="category"]');
+        const sync = () => {
+          const isExp = dir.value === 'expense';
+          cat.disabled = !isExp;
+          cat.parentElement.style.opacity = isExp ? '1' : '.55';
+        };
+        dir.addEventListener('change', sync);
+        sync();
+      },
+      onSubmit: async (m2) => {
+        const direction = fieldVal(m2.el, 'direction');
+        const payload = {
+          company_id: App.state.companyId,
+          name: fieldVal(m2.el, 'name'),
+          direction,
+          category: direction === 'expense' ? fieldVal(m2.el, 'category') : (direction === 'income' ? '收入' : '资金往来'),
+        };
+        if (!payload.name) throw new Error('请填写类型名称');
+        if (isEdit) await api('/api/fee-types/' + rec.id, { method: 'PUT', body: payload });
+        else await api('/api/fee-types', { method: 'POST', body: payload });
+        await App.reloadBootstrap();
+        toast(isEdit ? '费用类型已更新' : '费用类型已新增', 'ok');
+        paintTypes(container);
+      },
+    });
+    return m;
+  }
+
+  // ------------------------------------------------------------------ 登录认证
+  const auth = { info: { initialized: false, user: null }, appBound: false };
+
+  function setLoginErr(id, msg) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = msg || '';
+    el.classList.toggle('show', !!msg);
+  }
+
+  async function refreshAuth() {
+    try {
+      const st = await api('/api/auth/status', { allow401: true });
+      auth.info = { initialized: !!st.initialized, user: st.user || null, adminUsername: st.admin_username || '安徽交科' };
+    } catch (e) {
+      auth.info = { initialized: false, user: null };
+    }
+    return auth.info;
+  }
+
+  function renderUserChip() {
+    const u = auth.info.user || {};
+    const name = u.username || auth.info.adminUsername || '安徽交科';
+    const role = u.role === 'admin' ? '管理员' : '普通用户';
+    const nm = document.getElementById('user-name');
+    if (nm) nm.textContent = name;
+    const pn = document.getElementById('user-pop-name');
+    if (pn) pn.textContent = name;
+    const pr = document.getElementById('user-pop-role');
+    if (pr) pr.textContent = role;
+  }
+
+  function showLogin() {
+    const root = document.getElementById('login-root');
+    const setupForm = document.getElementById('setup-form');
+    const loginForm = document.getElementById('login-form');
+    const initialized = !!auth.info.initialized;
+    document.getElementById('app').hidden = true;
+    root.hidden = false;
+    setupForm.hidden = initialized;
+    loginForm.hidden = !initialized;
+    setLoginErr('setup-err', '');
+    setLoginErr('login-err', '');
+    App.renderIcons(root);
+    const target = initialized ? loginForm.querySelector('[name="password"]') : setupForm.querySelector('[name="password"]');
+    if (target) setTimeout(() => target.focus(), 60);
+  }
+
+  function hideLogin() {
+    document.getElementById('login-root').hidden = true;
+    document.getElementById('app').hidden = false;
+  }
+
+  function clearAppView() {
+    resetAllPages();
+    const container = document.getElementById('page');
+    if (container) container.innerHTML = '';
+    const pop = document.getElementById('user-pop');
+    if (pop) pop.hidden = true;
+  }
+
+  App.Auth = {
+    onUnauthorized() {
+      const root = document.getElementById('login-root');
+      if (root && !root.hidden) return;
+      clearAppView();
+      refreshAuth().then(() => { if (!auth.info.user) showLogin(); });
+    },
+  };
+
+  function bindAuthForms() {
+    const setupForm = document.getElementById('setup-form');
+    const loginForm = document.getElementById('login-form');
+
+    setupForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setLoginErr('setup-err', '');
+      const pw = setupForm.querySelector('[name="password"]').value;
+      const confirmPw = setupForm.querySelector('[name="confirm"]').value;
+      if (!pw) { setLoginErr('setup-err', '请设置登录密码'); return; }
+      if (pw !== pw.trim()) { setLoginErr('setup-err', '密码首尾不能包含空格'); return; }
+      if (pw.length < 6) { setLoginErr('setup-err', '密码至少 6 位'); return; }
+      if (pw !== confirmPw) { setLoginErr('setup-err', '两次输入的密码不一致'); return; }
+      const btn = document.getElementById('setup-btn');
+      btn.disabled = true;
+      btn.textContent = '正在设置…';
+      try {
+        const res = await api('/api/auth/setup', { method: 'POST', body: { password: pw, confirm: confirmPw }, allow401: true });
+        auth.info = { initialized: true, user: res.user, adminUsername: res.user.username };
+        setupForm.reset();
+        toast('管理员密码已设置', 'ok');
+        await enterApp(true);
+      } catch (err) {
+        setLoginErr('setup-err', err.message || '设置失败');
+        if (err.status === 409) { await refreshAuth(); showLogin(); }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '设置密码并进入系统';
+      }
+    });
+
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setLoginErr('login-err', '');
+      const u = loginForm.querySelector('[name="username"]').value.trim();
+      const pInput = loginForm.querySelector('[name="password"]');
+      const p = pInput.value;
+      if (!u) { setLoginErr('login-err', '请输入用户名'); return; }
+      if (!p) { setLoginErr('login-err', '请输入密码'); return; }
+      const btn = document.getElementById('login-btn');
+      btn.disabled = true;
+      btn.textContent = '正在登录…';
+      try {
+        const res = await api('/api/auth/login', { method: 'POST', body: { username: u, password: p }, allow401: true });
+        auth.info = { initialized: true, user: res.user, adminUsername: res.user.username };
+        pInput.value = '';
+        toast('登录成功', 'ok');
+        await enterApp(true);
+      } catch (err) {
+        setLoginErr('login-err', err.message || '登录失败');
+        if (err.status === 400 && err.data && err.data.need_setup) { await refreshAuth(); showLogin(); }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '登 录';
+      }
+    });
+  }
+
+  function openChangePassword() {
+    formModal({
+      title: '修改登录密码',
+      size: 'sm',
+      html:
+        `<div class="login-form">` +
+        `<div class="field"><label class="req">原密码</label><input class="input" type="password" name="old_password" maxlength="64" autocomplete="current-password"></div>` +
+        `<div class="field"><label class="req">新密码</label><input class="input" type="password" name="new_password" placeholder="至少 6 位" maxlength="64" autocomplete="new-password"></div>` +
+        `<div class="field"><label class="req">确认新密码</label><input class="input" type="password" name="confirm" maxlength="64" autocomplete="new-password"></div>` +
+        `</div>`,
+      submitText: '保存新密码',
+      onSubmit: async (m) => {
+        const oldPw = fieldVal(m.el, 'old_password');
+        const newPw = fieldVal(m.el, 'new_password');
+        const confirmPw = fieldVal(m.el, 'confirm');
+        if (!oldPw) throw new Error('请输入原密码');
+        if (!newPw) throw new Error('请输入新密码');
+        if (newPw.length < 6) throw new Error('新密码至少 6 位');
+        if (newPw !== confirmPw) throw new Error('两次输入的新密码不一致');
+        await api('/api/auth/change-password', { method: 'POST', body: { old_password: oldPw, new_password: newPw, confirm: confirmPw } });
+        toast('登录密码已修改，下次登录请使用新密码', 'ok');
+      },
+    });
+  }
+
+  function bindAppChrome() {
+    App.renderIcons(document.getElementById('app'));
+    const sel = document.getElementById('company-select');
+    sel.addEventListener('change', () => switchCompany(Number(sel.value)));
+    document.getElementById('btn-help').addEventListener('click', openHelp);
+
+    // 账号菜单
+    const pop = document.getElementById('user-pop');
+    const chip = document.getElementById('btn-user');
+    chip.addEventListener('click', (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; });
+    document.addEventListener('click', (e) => {
+      if (!pop.hidden && !pop.contains(e.target) && e.target !== chip && !chip.contains(e.target)) pop.hidden = true;
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) pop.hidden = true; });
+    pop.querySelector('#btn-backup').addEventListener('click', () => { pop.hidden = true; openBackup(); });
+    pop.querySelector('#btn-change-pw').addEventListener('click', () => { pop.hidden = true; openChangePassword(); });
+    pop.querySelector('#btn-logout').addEventListener('click', () => {
+      pop.hidden = true;
+      confirm({
+        title: '退出登录', okText: '退出登录',
+        text: '确定退出当前账号吗？退出后需要重新输入用户名和密码才能进入。',
+        onOk: async () => {
+          try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
+          auth.info = { initialized: true, user: null };
+          clearAppView();
+          showLogin();
+        },
+      });
+    });
+
+    window.addEventListener('hashchange', onHashChange);
+  }
+
+  async function enterApp(fresh) {
+    hideLogin();
+    renderUserChip();
+    if (!auth.appBound) { bindAppChrome(); auth.appBound = true; }
+    if (fresh) resetAllPages();
+    await loadAppData();
+  }
+
+  async function loadAppData() {
+    const container = document.getElementById('page');
+    try {
+      const d = await api('/api/bootstrap');
+      App.state.companies = d.companies;
+      App.state.companyId = d.company_id;
+      App.state.accounts = d.accounts;
+      App.state.feeTypes = d.fee_types;
+      App.state.loaded = true;
+    } catch (e) {
+      if (e && e.needLogin) return;
+      container.innerHTML =
+        `<div class="card"><div class="empty"><div class="empty-ico" style="background:var(--red-soft);color:var(--red)">${ico('alert')}</div>` +
+        `<div class="empty-title">无法启动</div><div class="empty-text">${esc(e.message || '无法连接到本地服务')}</div>` +
+        `<button class="btn soft" type="button" onclick="location.reload()">${ico('refresh')}重试</button></div></div>`;
+      return;
+    }
+    renderCompanySelect();
+    if (!location.hash) location.hash = '#/ledger';
+    renderPage(parseHash());
+  }
+
+  // ------------------------------------------------------------------ 启动
+  async function boot() {
+    App.renderIcons(document);
+    bindAuthForms();
+    const st = await refreshAuth();
+    if (st.user) await enterApp(false);
+    else showLogin();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

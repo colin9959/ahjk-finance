@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>安徽交科 · 企业自用流水查询</title>
+  <link rel="icon" href="{{ url_for('static', filename='img/logo.png') }}" type="image/png">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body>
+  <div id="login-root" class="login-root" hidden>
+    <div class="login-card">
+      <div class="login-brand">
+        <img class="login-logo" src="{{ url_for('static', filename='img/logo.png') }}" alt="安徽交科">
+        <div class="login-title">安徽交科</div>
+        <div class="login-sub">企业自用流水查询系统</div>
+      </div>
+      <form id="setup-form" class="login-form" autocomplete="off" hidden>
+        <div class="login-hint"><span data-ico="lock"></span>初次使用 · 请为管理员账号设置登录密码</div>
+        <div class="field"><label>管理员账号</label><input class="input" name="username" value="安徽交科" readonly></div>
+        <div class="field"><label class="req">设置登录密码</label><input class="input" type="password" name="password" placeholder="至少 6 位，请自行牢记" maxlength="64" autocomplete="new-password"></div>
+        <div class="field"><label class="req">确认密码</label><input class="input" type="password" name="confirm" placeholder="再输入一次密码" maxlength="64" autocomplete="new-password"></div>
+        <div class="login-err" id="setup-err"></div>
+        <button class="btn primary login-btn" type="submit" id="setup-btn">设置密码并进入系统</button>
+      </form>
+      <form id="login-form" class="login-form" autocomplete="off" hidden>
+        <div class="field"><label>用户名</label><input class="input" name="username" value="安徽交科" placeholder="请输入用户名" maxlength="64" autocomplete="username"></div>
+        <div class="field"><label>密码</label><input class="input" type="password" name="password" placeholder="请输入密码" maxlength="64" autocomplete="current-password"></div>
+        <div class="login-err" id="login-err"></div>
+        <button class="btn primary login-btn" type="submit" id="login-btn">登 录</button>
+      </form>
+      <div class="login-foot">本地运行 · 数据仅保存在本机 data/finance.db</div>
+    </div>
+  </div>
+
+  <div id="app" hidden>
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><img src="{{ url_for('static', filename='img/logo.png') }}" alt="安徽交科"></div>
+        <div class="brand-text">
+          <div class="brand-name">安徽交科</div>
+          <div class="brand-sub">企业自用流水台账</div>
+        </div>
+      </div>
+
+      <div class="nav-group-label">日常账务</div>
+      <nav class="nav" id="nav-main">
+        <a class="nav-item" data-page="ledger" href="#/ledger"><span class="nav-num">01</span><span class="nav-ico" data-ico="ledger"></span><span class="nav-label">流水表</span></a>
+        <a class="nav-item" data-page="reimburse" href="#/reimburse"><span class="nav-num">02</span><span class="nav-ico" data-ico="wallet"></span><span class="nav-label">报销登记</span></a>
+      </nav>
+      <div class="nav-group-label">项目与发票</div>
+      <nav class="nav">
+        <a class="nav-item" data-page="projects" href="#/projects"><span class="nav-num">03</span><span class="nav-ico" data-ico="folder"></span><span class="nav-label">项目编码库</span></a>
+        <a class="nav-item" data-page="invoices" href="#/invoices"><span class="nav-num">04</span><span class="nav-ico" data-ico="receipt"></span><span class="nav-label">发票查询统计</span></a>
+        <a class="nav-item" data-page="parties" href="#/parties"><span class="nav-num">05</span><span class="nav-ico" data-ico="building"></span><span class="nav-label">供应商库</span></a>
+      </nav>
+      <div class="nav-group-label">统计与分析</div>
+      <nav class="nav">
+        <a class="nav-item" data-page="collections" href="#/collections"><span class="nav-num">06</span><span class="nav-ico" data-ico="coins"></span><span class="nav-label">项目回款统计</span></a>
+        <a class="nav-item" data-page="guarantee" href="#/guarantee"><span class="nav-num">07</span><span class="nav-ico" data-ico="shield"></span><span class="nav-label">保证金查询</span></a>
+        <a class="nav-item" data-page="summary" href="#/summary"><span class="nav-num">08</span><span class="nav-ico" data-ico="chart"></span><span class="nav-label">汇总查询统计</span></a>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <nav class="nav nav-bottom">
+        <a class="nav-item" data-page="types" href="#/types"><span class="nav-ico" data-ico="sliders"></span><span class="nav-label">费用类型管理</span></a>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="local-badge"><span class="dot"></span>本地存储 · 自动保存</div>
+        <div class="sidebar-version">安徽交科 v1.2.7</div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <span class="crumb">工作台</span>
+          <span class="crumb-sep">/</span>
+          <span id="topbar-page" class="crumb-current">流水表</span>
+        </div>
+        <div class="topbar-right">
+          <div class="company-switch">
+            <span class="company-ico" data-ico="building"></span>
+            <div class="company-select-wrap">
+              <label for="company-select">当前公司</label>
+              <select id="company-select" aria-label="切换公司"></select>
+            </div>
+          </div>
+          <div class="user-menu" id="user-menu">
+            <button class="user-chip" id="btn-user" type="button" title="账号" aria-haspopup="true">
+              <span class="user-avatar" data-ico="user"></span>
+              <span id="user-name">安徽交科</span>
+              <span class="user-caret" data-ico="chevron"></span>
+            </button>
+            <div class="user-pop" id="user-pop" hidden>
+              <div class="user-pop-head"><b id="user-pop-name">安徽交科</b><span id="user-pop-role">管理员</span></div>
+              <button type="button" class="user-pop-item" id="btn-backup"><span data-ico="cloud"></span>自动备份</button>
+              <button type="button" class="user-pop-item" id="btn-change-pw"><span data-ico="lock"></span>修改密码</button>
+              <button type="button" class="user-pop-item danger" id="btn-logout"><span data-ico="logout"></span>退出登录</button>
+            </div>
+          </div>
+          <button class="icon-btn topbar-help" id="btn-help" title="使用说明" aria-label="使用说明"><span data-ico="help"></span></button>
+        </div>
+      </header>
+      <main class="page" id="page"></main>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="drawer-root"></div>
+  <div id="toast-root" class="toast-root"></div>
+
+  <script src="{{ url_for('static', filename='js/core.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/pages-ledger.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/pages-invoice.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/pages-analysis.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>

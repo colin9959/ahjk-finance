@@ -1,0 +1,18 @@
+# 仅打包运行所需文件，其余不进镜像
+backup/
+data/
+nas/
+.workbuddy/
+*.exe
+*.bat
+*.db
+*.db-wal
+*.db-shm
+*.md
+*.log
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+.git/

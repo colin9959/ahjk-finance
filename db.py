@@ -1,0 +1,408 @@
+# -*- coding: utf-8 -*-
+"""SQLite 数据访问与建库逻辑。"""
+import os
+import sqlite3
+import sys
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+
+def app_base_dir() -> Path:
+    """可写数据目录：打包后为 exe 所在目录，源码运行为项目目录。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def resource_dir() -> Path:
+    """静态资源目录：打包冻结运行时为解包临时目录 _MEIPASS，否则为项目目录。"""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent
+
+
+DB_PATH = Path(os.environ.get("FINANCE_DB", str(app_base_dir() / "data" / "finance.db")))
+
+# 大类定义（顺序即汇总展示顺序）
+EXPENSE_CATEGORIES = ["公司管理费", "项目费用", "车辆费用", "其它费用"]
+INCOME_CATEGORY = "收入"
+NEUTRAL_CATEGORY = "资金往来"
+
+DEFAULT_TYPES = [
+    # (名称, 大类, 方向)
+    ("办公用费", "公司管理费", "expense"),
+    ("资质办理费", "公司管理费", "expense"),
+    ("标书费", "公司管理费", "expense"),
+    ("办公差旅费", "公司管理费", "expense"),
+    ("公司业务费", "公司管理费", "expense"),
+    ("员工福利费", "公司管理费", "expense"),
+    ("工资", "公司管理费", "expense"),
+    ("社保", "公司管理费", "expense"),
+    ("税款缴纳", "公司管理费", "expense"),
+    ("材料费", "项目费用", "expense"),
+    ("劳务费", "项目费用", "expense"),
+    ("招标费", "项目费用", "expense"),
+    ("项目管理费", "项目费用", "expense"),
+    ("项目业务费", "项目费用", "expense"),
+    ("预缴税款", "项目费用", "expense"),
+    ("车辆款", "车辆费用", "expense"),
+    ("车辆保险费", "车辆费用", "expense"),
+    ("保养维修", "车辆费用", "expense"),
+    ("加油卡充值", "车辆费用", "expense"),
+    ("手续费", "其它费用", "expense"),
+    ("融资费", "其它费用", "expense"),
+    ("利息", "收入", "income"),
+    ("工程款", "收入", "income"),
+    ("退税退款", "收入", "income"),
+    ("标书费收入", "收入", "income"),
+    ("往来", "资金往来", "neutral"),
+    ("贷款", "资金往来", "neutral"),
+    ("还贷款", "资金往来", "neutral"),
+    ("报销", "资金往来", "neutral"),
+]
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS companies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bank_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    bank_name TEXT NOT NULL,
+    account_name TEXT NOT NULL DEFAULT '',
+    account_no TEXT NOT NULL DEFAULT '',
+    opening_balance REAL NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fee_types (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'expense',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(company_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS import_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    account_id INTEGER REFERENCES bank_accounts(id) ON DELETE SET NULL,
+    filename TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT 'bank',
+    bank_name TEXT NOT NULL DEFAULT '',
+    row_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    account_id INTEGER NOT NULL REFERENCES bank_accounts(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    counterparty TEXT NOT NULL DEFAULT '',
+    income REAL NOT NULL DEFAULT 0,
+    expense REAL NOT NULL DEFAULT 0,
+    balance REAL NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL DEFAULT '',
+    import_batch_id INTEGER REFERENCES import_batches(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tx_account_date ON transactions(account_id, date, id);
+CREATE INDEX IF NOT EXISTS idx_tx_company_date ON transactions(company_id, date);
+
+-- 项目编码库：同一账户下的所有公司共用一份（company_id 仅记录创建来源，查询不再按公司隔离）
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    seq INTEGER,
+    code TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    contract_amount REAL,
+    sign_date TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    party_a TEXT NOT NULL DEFAULT '',
+    party_b TEXT NOT NULL DEFAULT '',
+    invoice_tax_rate TEXT NOT NULL DEFAULT '',
+    manager TEXT NOT NULL DEFAULT '',
+    archive_no TEXT NOT NULL DEFAULT '',
+    archive_content TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(code)
+);
+
+CREATE TABLE IF NOT EXISTS invoices_in (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    date TEXT NOT NULL DEFAULT '',
+    seller TEXT NOT NULL DEFAULT '',
+    invoice_type TEXT NOT NULL DEFAULT '',
+    amount_total REAL NOT NULL DEFAULT 0,
+    amount_excl REAL NOT NULL DEFAULT 0,
+    tax_amount REAL NOT NULL DEFAULT 0,
+    tax_rate REAL,
+    invoice_no TEXT NOT NULL DEFAULT '',
+    buyer TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(company_id, invoice_no)
+);
+
+CREATE TABLE IF NOT EXISTS invoices_out (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    date TEXT NOT NULL DEFAULT '',
+    invoice_kind TEXT NOT NULL DEFAULT '',
+    invoice_no TEXT NOT NULL DEFAULT '',
+    buyer TEXT NOT NULL DEFAULT '',
+    seller TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    amount_excl REAL NOT NULL DEFAULT 0,
+    tax_amount REAL NOT NULL DEFAULT 0,
+    tax_rate REAL,
+    project_code TEXT NOT NULL DEFAULT '',
+    project_name TEXT NOT NULL DEFAULT '',
+    has_contract INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(company_id, invoice_no)
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    invoice_id INTEGER NOT NULL REFERENCES invoices_out(id) ON DELETE CASCADE,
+    flow_id INTEGER REFERENCES transactions(id) ON DELETE CASCADE,
+    receipt_date TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'manual',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_receipts_invoice ON receipts(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_receipts_flow ON receipts(flow_id);
+
+CREATE TABLE IF NOT EXISTS reimbursements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    date TEXT NOT NULL DEFAULT '',
+    payee TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    project_code TEXT NOT NULL DEFAULT '',
+    project_name TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL DEFAULT '',
+    pay_method TEXT NOT NULL DEFAULT '',
+    pay_date TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'manual',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reimb_company_date ON reimbursements(company_id, date);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'admin',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS supplier_flow_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    supplier_norm TEXT NOT NULL,
+    supplier_name TEXT NOT NULL DEFAULT '',
+    flow_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    UNIQUE(company_id, flow_id)
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_link_norm ON supplier_flow_links(company_id, supplier_norm);
+
+-- 供应商库“查流水”中手动删除的名称自动匹配：该流水不再自动匹配到该供应商，只能手动查询流水关联
+CREATE TABLE IF NOT EXISTS supplier_flow_ignores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    supplier_norm TEXT NOT NULL,
+    supplier_name TEXT NOT NULL DEFAULT '',
+    flow_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    UNIQUE(company_id, supplier_norm, flow_id)
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_ignore_flow ON supplier_flow_ignores(company_id, flow_id);
+
+CREATE TABLE IF NOT EXISTS collection_flow_ignores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    flow_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    invoice_id INTEGER NOT NULL REFERENCES invoices_out(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    UNIQUE(company_id, flow_id, invoice_id)
+);
+CREATE INDEX IF NOT EXISTS idx_coll_ignore_flow ON collection_flow_ignores(company_id, flow_id);
+
+CREATE TABLE IF NOT EXISTS deposit_meta (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    tx_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    project_name TEXT NOT NULL DEFAULT '',
+    refund_mode TEXT NOT NULL DEFAULT 'auto',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(company_id, tx_id)
+);
+
+CREATE TABLE IF NOT EXISTS deposit_refunds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    deposit_tx_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    flow_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    UNIQUE(deposit_tx_id, flow_id)
+);
+CREATE INDEX IF NOT EXISTS idx_deposit_refund_dep ON deposit_refunds(deposit_tx_id);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+def now_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+_wal_ready = False
+
+
+def connect() -> sqlite3.Connection:
+    """打开数据库连接。
+
+    - busy_timeout：多用户/多线程同时写入时等待而不是立刻报 database is locked
+    - WAL 日志模式：读写并发更友好（NAS 多端同时访问场景）
+    """
+    global _wal_ready
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(DB_PATH), timeout=20)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 20000")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    if not _wal_ready:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.Error:
+            pass
+        _wal_ready = True
+    return conn
+
+
+@contextmanager
+def db_session():
+    conn = connect()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+_PROJECT_MERGE_FIELDS = ("seq", "name", "contract_amount", "sign_date", "source", "party_a", "party_b",
+                         "invoice_tax_rate", "manager", "archive_no", "archive_content")
+
+
+def migrate_shared_projects(conn: sqlite3.Connection):
+    """项目编码库改为同一账户下所有公司共用。
+
+    旧版本按公司各存一份，同一项目编码可能在多家公司下各有一条记录；
+    这里按项目编码合并为一条（保留最早一条，空字段用其他公司记录补齐），
+    并建立全库唯一索引，之后任何公司都读写同一份项目编码库。
+    """
+    rows = conn.execute("SELECT * FROM projects ORDER BY id").fetchall()
+    keep = {}
+    for r in rows:
+        code = (r["code"] or "").strip()
+        if not code:
+            continue
+        base = keep.get(code)
+        if base is None:
+            keep[code] = dict(r)
+            continue
+        changed = False
+        for f in _PROJECT_MERGE_FIELDS:
+            cur_val = base.get(f)
+            cur_empty = cur_val is None or (isinstance(cur_val, str) and not cur_val.strip())
+            new_val = r[f]
+            new_empty = new_val is None or (isinstance(new_val, str) and not new_val.strip())
+            if cur_empty and not new_empty:
+                base[f] = new_val
+                changed = True
+        if changed:
+            conn.execute(
+                """UPDATE projects SET seq=?, name=?, contract_amount=?, sign_date=?, source=?, party_a=?, party_b=?,
+                   invoice_tax_rate=?, manager=?, archive_no=?, archive_content=? WHERE id=?""",
+                (base["seq"], base["name"], base["contract_amount"], base["sign_date"], base["source"], base["party_a"],
+                 base["party_b"], base["invoice_tax_rate"], base["manager"], base["archive_no"], base["archive_content"],
+                 base["id"]),
+            )
+        conn.execute("DELETE FROM projects WHERE id=?", (r["id"],))
+    try:
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_code_uq ON projects(code)")
+    except sqlite3.IntegrityError:
+        pass
+
+
+def init_schema(conn: sqlite3.Connection):
+    conn.executescript(SCHEMA)
+    migrate_shared_projects(conn)
+
+
+def seed_default_types(conn: sqlite3.Connection, company_id: int):
+    for idx, (name, category, direction) in enumerate(DEFAULT_TYPES, start=1):
+        conn.execute(
+            "INSERT OR IGNORE INTO fee_types(company_id, name, category, direction, sort_order, active) VALUES (?,?,?,?,?,1)",
+            (company_id, name, category, direction, idx),
+        )
+
+
+def create_company(conn: sqlite3.Connection, name: str) -> int:
+    cur = conn.execute("INSERT INTO companies(name, created_at) VALUES (?,?)", (name.strip(), now_str()))
+    cid = cur.lastrowid
+    seed_default_types(conn, cid)
+    return cid
+
+
+def recalc_account_balance(conn: sqlite3.Connection, account_id: int):
+    """按日期、录入顺序重算某账户的序号余额（运行余额）。"""
+    acc = conn.execute("SELECT opening_balance FROM bank_accounts WHERE id=?", (account_id,)).fetchone()
+    if not acc:
+        return
+    bal = float(acc["opening_balance"] or 0)
+    rows = conn.execute(
+        "SELECT id, income, expense FROM transactions WHERE account_id=? ORDER BY date ASC, id ASC",
+        (account_id,),
+    ).fetchall()
+    for r in rows:
+        bal = round(bal + float(r["income"] or 0) - float(r["expense"] or 0), 2)
+        conn.execute("UPDATE transactions SET balance=? WHERE id=?", (bal, r["id"]))

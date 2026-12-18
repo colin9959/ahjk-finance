@@ -1,0 +1,27 @@
+services:
+  finance:
+    # 镜像由 GitHub Actions 自动构建并推送到 GHCR；升级只需重新 pull 并 up -d
+    image: ghcr.io/colin9959/ahjk-finance:latest
+    container_name: ahjk-finance
+    restart: unless-stopped
+    ports:
+      # 左侧是宿主机对外端口；如果 8765 已被占用，改成如 "18765:8765"（右侧容器端口不要改）
+      - "8765:8765"
+    environment:
+      TZ: Asia/Shanghai
+      FINANCE_HOST: 0.0.0.0
+      FINANCE_PORT: "8765"
+      FINANCE_NO_BROWSER: "1"
+      FINANCE_DB: /data/finance.db
+      FINANCE_THREADS: "8"
+      # 经 lucky 等反向代理 + https 访问时保持开启
+      FINANCE_TRUST_PROXY: "1"
+    volumes:
+      # 数据目录：DB 在 ./data/finance.db，在线备份也放这里（./data/backup）
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
