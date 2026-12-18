@@ -1225,14 +1225,39 @@ def _inv_snap_rate(excl, tax):
     return None
 
 
+def _inv_name_clean(s: str) -> str:
+    """去除单位名称中的开票备注噪音（“开票信息:”“税号…”、重复的“有限公司”），便于与本公司名称比对。"""
+    s = re.sub(r"^(?:开票信息|开票资料|购买方名称|销售方名称|名称)[:：]?", "", s)
+    s = re.sub(r"(?:税号|纳税人识别号|统一社会信用代码).*$", "", s)
+    s = re.sub(r"(?:有限公司|有限责任公司)(?:有限公司|有限责任公司)+$", "有限公司", s)
+    return s.strip(":：,，;；.。 ")
+
+
+def _inv_names_match(a: str, b: str) -> bool:
+    """判断两个单位名称是否指向同一家公司：容忍开票备注噪音与个别错别字。"""
+    na, nb = normalize_name(a), normalize_name(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    sa, sb = _inv_name_clean(na), _inv_name_clean(nb)
+    if sa and sb and sa == sb:
+        return True
+    # 个别错别字（如 安徽/安微、科/料）容错；注意不能按“包含”匹配，
+    # 否则“某某公司芜湖分公司”会被误认成“某某公司”本身
+    if min(len(sa), len(sb)) >= 8:
+        from difflib import SequenceMatcher
+        if SequenceMatcher(None, sa, sb).ratio() >= 0.85:
+            return True
+    return False
+
+
 def _inv_guess_kind(seller, buyer, company_names, default_kind):
     """按购方/销方与本公司的匹配关系判断进项/销项。返回 (kind, auto)。"""
-    norm_c = [normalize_name(c) for c in (company_names or []) if normalize_name(c)]
-    s = normalize_name(seller)
-    b = normalize_name(buyer)
-    if norm_c:
-        s_hit = bool(s) and any(s == c for c in norm_c)
-        b_hit = bool(b) and any(b == c for c in norm_c)
+    comps = [clean_text(c) for c in (company_names or []) if clean_text(c)]
+    if comps:
+        s_hit = bool(clean_text(seller)) and any(_inv_names_match(seller, c) for c in comps)
+        b_hit = bool(clean_text(buyer)) and any(_inv_names_match(buyer, c) for c in comps)
         if b_hit and not s_hit:
             return "in", True
         if s_hit and not b_hit:
@@ -1284,11 +1309,18 @@ def _inv_make_item(source, filename, sheet, kind, auto_kind, date_s, no, seller,
     }
 
 
+_INV_BLANK_NOS = {"", "-", "--", "—", "——", "/", "//", "*", "**", "***", "无", "none", "null", "nan"}
+
+
 def _inv_norm_no(v) -> str:
-    """发票号码归一化：Excel 数值型号码（如 13874346.0）转为整数字符串。"""
+    """发票号码归一化：Excel 数值型号码（如 13874346.0）转为整数字符串；
+    “--”“-”“/”“无”等占位符视为空（税务局导出中纸质发票的数电发票号码列为 “--”，
+    不能当作发票号码，否则所有纸质发票会被归并成同一张）。"""
     if v is None:
         return ""
     if isinstance(v, float):
+        if v != v:  # NaN
+            return ""
         if v.is_integer():
             return str(int(v))
         return clean_text(v)
@@ -1296,7 +1328,9 @@ def _inv_norm_no(v) -> str:
         return str(v)
     s = clean_text(v)
     if re.fullmatch(r"\d+\.0+", s):
-        return s.split(".", 1)[0]
+        s = s.split(".", 1)[0]
+    if s.strip().lower() in _INV_BLANK_NOS:
+        return ""
     return s
 
 
@@ -1362,6 +1396,7 @@ def parse_invoice_excel(filename: str, data: bytes, company_names=None, default_
 
     tax_inv = {}     # 发票号码 -> 基础信息记录
     tax_lines = {}   # 发票号码 -> 明细行汇总
+    void_nos = set()  # 已作废发票号码（多行明细 / 多个工作表重复出现时只统计一次）
     items = []
     skipped = {}
     used_sheets = []
@@ -1404,7 +1439,7 @@ def parse_invoice_excel(filename: str, data: bytes, company_names=None, default_
                     continue
                 status = clean_text(_inv_cell(row, mp, "status"))
                 if "作废" in status:
-                    skip("作废发票")
+                    void_nos.add(no)
                     continue
                 date_s = parse_date(_inv_cell(row, mp, "date"))
                 seller = clean_name(_inv_cell(row, mp, "seller"))
@@ -1620,6 +1655,11 @@ def parse_invoice_excel(filename: str, data: bytes, company_names=None, default_
                 items.append(_inv_make_item("excel", filename, sname, kind, auto_kind, date_s, no, seller, buyer,
                                             raw_type, content, total, excl, taxv, rate, note, ""))
 
+    for no in void_nos:
+        tax_inv.pop(no, None)
+        tax_lines.pop(no, None)
+    if void_nos:
+        skip("作废发票", len(void_nos))
     for no, rec in tax_inv.items():
         ln = tax_lines.get(no) or {}
         names = ln.get("names") or []

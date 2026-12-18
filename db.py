@@ -373,9 +373,30 @@ def migrate_shared_projects(conn: sqlite3.Connection):
         pass
 
 
+_INVOICE_PLACEHOLDER_NOS = ("", "-", "--", "—", "——", "/", "*", "***", "无")
+
+
+def cleanup_placeholder_invoices(conn: sqlite3.Connection):
+    """清理旧版导入遗留的“占位号码”发票。
+
+    税务局导出中纸质发票的“数电发票号码”列是 “--”，旧版解析把它当成了发票号码，
+    导致所有纸质发票被合并成一条号码为 “--” 的记录；修复解析后这些记录需要清掉，
+    重新导入原文件即可得到完整的逐张发票。
+    """
+    ph = ",".join("?" for _ in _INVOICE_PLACEHOLDER_NOS)
+    bad_out = conn.execute(
+        f"SELECT id FROM invoices_out WHERE TRIM(COALESCE(invoice_no,'')) IN ({ph})", _INVOICE_PLACEHOLDER_NOS
+    ).fetchall()
+    for r in bad_out:
+        conn.execute("DELETE FROM receipts WHERE invoice_id=?", (r["id"],))
+    conn.execute(f"DELETE FROM invoices_out WHERE TRIM(COALESCE(invoice_no,'')) IN ({ph})", _INVOICE_PLACEHOLDER_NOS)
+    conn.execute(f"DELETE FROM invoices_in WHERE TRIM(COALESCE(invoice_no,'')) IN ({ph})", _INVOICE_PLACEHOLDER_NOS)
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
+    cleanup_placeholder_invoices(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):
