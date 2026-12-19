@@ -907,6 +907,32 @@ def _cert_status(expiry_date, long_term, today=None):
     return {"state": "ok", "state_label": "正常", "days_left": days}
 
 
+def _person_group_key(r):
+    """同一人员的归并键：优先身份证号，其次姓名。"""
+    idc = re.sub(r"\s+", "", clean_text(r.get("id_card"))).upper()
+    if idc:
+        return "id:" + idc
+    return "name:" + clean_text(r.get("name"))
+
+
+def _group_person_rows(rows):
+    """把人员证书按人员归并：同一人（身份证号相同，无身份证号时按姓名）只占一个序号。"""
+    groups = {}
+    out = []
+    for r in rows:
+        k = _person_group_key(r)
+        g = groups.get(k)
+        if g is None:
+            g = {"key": k, "name": r.get("name") or "", "id_card": r.get("id_card") or "", "certs": []}
+            groups[k] = g
+            out.append(g)
+        else:
+            if not g.get("id_card") and r.get("id_card"):
+                g["id_card"] = r.get("id_card")
+        g["certs"].append(r)
+    return out
+
+
 def _cert_all(conn, cid, today=None):
     today = today or date.today()
     company_rows = [dict(r) for r in conn.execute(
@@ -928,6 +954,7 @@ def _cert_all(conn, cid, today=None):
         items.append(r)
     summary = {
         "company_count": len(company_rows), "person_count": len(person_rows),
+        "person_people_count": len(_group_person_rows(person_rows)),
         "total_count": len(company_rows) + len(person_rows),
         "warn_count": sum(1 for x in items if x["state"] == "warn"),
         "urgent_count": sum(1 for x in items if x["state"] == "urgent"),
@@ -957,7 +984,8 @@ def api_certs():
         persons = [r for r in persons if q in " ".join(str(r.get(k) or "") for k in ("name", "id_card", "cert_type", "cert_no", "remark")).lower()]
     if cert_type:
         persons = [r for r in persons if r.get("cert_type") == cert_type]
-    return jsonify(ok=True, company=company, persons=persons, summary=data["summary"],
+    return jsonify(ok=True, company=company, persons=persons,
+                   person_groups=_group_person_rows(persons), summary=data["summary"],
                    urgent_items=data["urgent_items"], types=PERSON_CERT_TYPES)
 
 
@@ -1072,6 +1100,51 @@ def api_cert_person_create():
     return jsonify(ok=True, id=rid)
 
 
+@bp.post("/api/certificates/person/batch-create")
+def api_cert_person_batch_create():
+    """同一人一次录入多本证书：姓名/身份证号共用，certs 为证书列表。"""
+    data = body()
+    cid = int(data.get("company_id") or 0)
+    name = _text(data.get("name"), 60)
+    if not name:
+        raise ValueError("请填写姓名")
+    id_card = _text(data.get("id_card"), 40)
+    certs = data.get("certs")
+    if not isinstance(certs, list) or not certs:
+        raise ValueError("请至少填写一本证书")
+    if len(certs) > 30:
+        raise ValueError("一次最多录入 30 本证书")
+    with db_session() as conn:
+        get_company_or_404(conn, cid)
+        payloads = []
+        for i, c in enumerate(certs, start=1):
+            if not isinstance(c, dict):
+                raise ValueError(f"第 {i} 本证书记录格式不正确")
+            raw = {
+                "name": name, "id_card": id_card,
+                "cert_type": c.get("cert_type"),
+                "cert_no": c.get("cert_no"),
+                "long_term": c.get("long_term"),
+                "expiry_date": c.get("expiry_date"),
+                "remark": c.get("remark"),
+            }
+            try:
+                payloads.append(_cert_person_payload(raw))
+            except ValueError as e:
+                raise ValueError(f"第 {i} 本证书：{e}")
+        ts = now_str()
+        ids = []
+        for p in payloads:
+            cur = conn.execute(
+                """INSERT INTO cert_person(company_id, name, id_card, cert_type, cert_no, long_term, expiry_date, remark, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (cid, p["name"], p["id_card"], p["cert_type"], p["cert_no"], p["long_term"], p["expiry_date"],
+                 p["remark"], ts, ts),
+            )
+            ids.append(cur.lastrowid)
+    return jsonify(ok=True, ids=ids, count=len(ids))
+
+
 @bp.put("/api/certificates/person/<int:rid>")
 def api_cert_person_update(rid):
     data = body()
@@ -1134,13 +1207,15 @@ def api_cert_export():
             r.get("remark") or "",
         ])
     person_rows = []
-    for i, r in enumerate(persons, start=1):
-        person_rows.append([
-            i, r.get("name") or "", r.get("id_card") or "", r.get("cert_type") or "",
-            r.get("cert_no") or "", "长期有效" if r.get("long_term") else (r.get("expiry_date") or ""),
-            r.get("state_label") or "", r.get("days_left") if r.get("days_left") is not None else "",
-            r.get("remark") or "",
-        ])
+    person_groups = _group_person_rows(persons)
+    for i, g in enumerate(person_groups, start=1):
+        for r in g["certs"]:
+            person_rows.append([
+                i, r.get("name") or "", r.get("id_card") or "", r.get("cert_type") or "",
+                r.get("cert_no") or "", "长期有效" if r.get("long_term") else (r.get("expiry_date") or ""),
+                r.get("state_label") or "", r.get("days_left") if r.get("days_left") is not None else "",
+                r.get("remark") or "",
+            ])
     bio = multi_table_workbook([
         {
             "sheet_name": "公司证书", "title": "公司证书统计", "subtitle": f"共 {len(comp_rows)} 本",
@@ -1149,7 +1224,8 @@ def api_cert_export():
             "date_cols": (3,), "center_cols": (0, 3, 4, 5),
         },
         {
-            "sheet_name": "人员证书", "title": "人员证书统计", "subtitle": f"共 {len(person_rows)} 本",
+            "sheet_name": "人员证书", "title": "人员证书统计",
+            "subtitle": f"共 {len(person_rows)} 本 · {len(person_groups)} 人（同一人员多本证书合并在同一序号）",
             "headers": ["序号", "姓名", "身份证号", "证书类别", "证书编号", "有效期", "状态", "剩余天数", "备注"],
             "rows": person_rows, "widths": [7, 12, 22, 20, 22, 14, 16, 10, 24],
             "date_cols": (5,), "center_cols": (0, 1, 3, 5, 6, 7),

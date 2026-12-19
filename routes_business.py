@@ -511,9 +511,16 @@ def _recognize_files(files, company_names, want_kind):
             raw_items = []
             if data[:4] == b"%PDF" or fname.lower().endswith(".pdf"):
                 p = parse_invoice_pdf(fname, data)
-                k, _auto = _inv_guess_kind(p.get("seller"), p.get("buyer"), company_names, want_kind)
-                p["kind"] = k
-                p["auto_kind"] = _auto
+                if want_kind == "out":
+                    k, _auto = _inv_guess_kind(p.get("seller"), p.get("buyer"), company_names, want_kind)
+                    p["kind"] = k
+                    p["auto_kind"] = _auto
+                else:
+                    # 合作项目结算的成本发票按项目口径录入：本公司（或其分支机构）也可能是销售方
+                    # （如《合作项目结算》模板中“安徽交科智能科技有限公司”作为成本票销售单位），
+                    # 因此成本票识别不做购销方向过滤，识别到的发票一律按成本发票处理。
+                    p["kind"] = "in"
+                    p["auto_kind"] = False
                 raw_items = [p]
             else:
                 parsed = parse_invoice_excel(fname, data, company_names=company_names, default_kind=want_kind)
@@ -522,7 +529,8 @@ def _recognize_files(files, company_names, want_kind):
                 meta["sheets"] = parsed.get("sheets") or []
             kept = 0
             for it in raw_items:
-                if (it.get("kind") or want_kind) != want_kind:
+                # 仅“开票信息（out）”按销售方是否本公司过滤；成本发票（in）不过滤方向
+                if want_kind == "out" and (it.get("kind") or want_kind) != want_kind:
                     continue
                 kept += 1
                 fname_it = it.get("filename") or fname

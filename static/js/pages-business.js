@@ -699,7 +699,7 @@
       html:
         dropZoneHtml('点击选择一个或多个发票 PDF / Excel，或拖到此处',
           isOut ? '支持电子发票 PDF，以及税务局导出的“全量发票查询导出结果”Excel、原有发票台账 Excel；仅保留销项（开票）方向发票'
-            : '支持电子发票 PDF，以及税务局导出的“全量发票查询导出结果”Excel、原有进项台账 Excel；仅保留进项（成本）方向发票',
+            : '支持电子发票 PDF，以及税务局导出的“全量发票查询导出结果”Excel、原有进项台账 Excel；不做购销方向过滤，销售方为本公司或关联公司的成本票同样会识别',
           true, '.pdf,.xlsx,.xls,.csv') +
         `<div data-step style="margin-top:14px"></div>`,
       foot: `<button class="btn" type="button" data-close>取消</button>`,

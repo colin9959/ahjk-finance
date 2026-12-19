@@ -858,6 +858,16 @@ def parse_reimburse_workbook(filename: str, data: bytes):
 # 电子发票 PDF 解析
 # ---------------------------------------------------------------------------
 
+def _normalize_invoice_pdf_text(text: str) -> str:
+    """清理老版 PDF 发票文字里的缺字占位符（如 (cid:58)/(cid:61)），避免影响字段匹配。"""
+    if not text:
+        return ""
+    # 部分老版增值税发票（BWSimKai 等字体）把全角括号输出为 (cid:58) / (cid:61)
+    text = text.replace("(cid:58)", "（").replace("(cid:61)", "）")
+    text = re.sub(r"\(cid:[0-9]+\)", " ", text)
+    return text
+
+
 def _parse_invoice_names_from_tables(tables):
     """发票表格中的购买方、销售方名称（按出现顺序）。"""
     names = []
@@ -867,10 +877,11 @@ def _parse_invoice_names_from_tables(tables):
                 if not cell:
                     continue
                 txt = str(cell).replace("\n", " ")
-                if "名称" in txt and "统一社会信用代码" in txt:
-                    m = re.search(r"名称\s*[:：]\s*(.+?)(?=\s*统一社会信用代码|\s*纳税人识别号|$)", txt)
+                # 老版发票表头常写作“名 称：”，税号列写作“纳税人识别号”
+                if re.search(r"名\s*称\s*[:：]", txt) and ("统一社会信用代码" in txt or "纳税人识别号" in txt):
+                    m = re.search(r"名\s*称\s*[:：]\s*(.+?)(?=\s*(?:统一社会信用代码|纳税人识别号)|$)", txt)
                     if m:
-                        nm = m.group(1).strip()
+                        nm = clean_name(m.group(1))
                         if nm and nm not in names:
                             names.append(nm)
     return names
@@ -880,8 +891,8 @@ def _parse_invoice_names_from_text(text: str):
     """兜底：从原始文本行解析购买方/销售方名称。"""
     # 1) 同一行出现两个“名称：”
     for line in text.splitlines():
-        if line.count("名称") >= 2:
-            parts = re.split(r"名称\s*[:：]", line)[1:]
+        if len(re.findall(r"名\s*称\s*[:：]", line)) >= 2:
+            parts = re.split(r"名\s*称\s*[:：]", line)[1:]
             if len(parts) >= 2:
                 def _clean_name_part(p):
                     p = re.sub(r"\s+", " ", p).strip()
@@ -902,10 +913,12 @@ def _parse_invoice_names_from_text(text: str):
     # 3) 逐行单个名称
     names = []
     for line in text.splitlines():
-        m = re.search(r"名称\s*[:：]\s*(.+)", line)
+        m = re.search(r"名\s*称\s*[:：]\s*(.+)", line)
         if m:
             nm = re.sub(r"\s+", " ", m.group(1)).strip()
             nm = re.sub(r"\s*(统一社会信用代码|纳税人识别号).*$", "", nm).strip()
+            # 老版发票名称右侧可能有“密 码区”/地址/开户行，截断
+            nm = re.split(r"\s+(?:密(?:\s|$)|密\s*码|地\s*址|开户行)", nm)[0].strip()
             nm = re.sub(r"(\s+[购销买卖方信息])+\s*$", "", nm).strip()
             if nm and nm not in names:
                 names.append(nm)
@@ -993,7 +1006,7 @@ def parse_invoice_pdf(filename: str, data: bytes):
                 tables.extend(pg.extract_tables() or [])
             except Exception:
                 pass
-        text = "\n".join(pages_text)
+        text = _normalize_invoice_pdf_text("\n".join(pages_text))
         if not text.strip():
             raise ValueError("PDF 中没有可提取的文字，可能是扫描件或图片型发票，暂不支持识别。")
         compact = re.sub(r"\s+", "", text)

@@ -943,3 +943,15 @@ a.dept-stat:hover {
   .dept-body { padding: 0 14px 14px; }
   .dept-stats { grid-template-columns: 1fr 1fr; }
 }
+
+/* v1.3.1 证书统计：人员多证合并同一序号 + 新增人员证书一次录入多本 */
+.cert-person-tbl td[rowspan] { vertical-align: top; }
+.cert-person-tbl tr.cert-subrow td { border-top: 1px dashed var(--line-2); }
+.cert-person-tbl tr.cert-group-first td { border-top: 1px solid var(--line); }
+.cert-entries { margin-top: 12px; display: flex; flex-direction: column; gap: 12px; max-height: 46vh; overflow-y: auto; padding-right: 2px; }
+.cert-entry { border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px 12px; background: var(--panel-2); }
+.cert-entry-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cert-entry-title { font-size: 13px; font-weight: 600; color: #475467; }
+.cert-entry-head .btn[hidden] { display: none !important; }
+.cert-entry .form-grid { gap: 10px 14px; }
+.modal-foot .btn.left { margin-right: auto; }

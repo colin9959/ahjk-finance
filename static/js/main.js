@@ -55,9 +55,9 @@
   }
   App.certStateBadge = certStateBadge;
 
-  // 进入综合部栏目（仓管台账 / 证书统计）时，如存在 3 个月内到期或已过期证书则弹窗提醒
+  // 仅在进入“证书统计”栏目时，如存在 3 个月内到期或已过期证书则弹窗提醒（仓管台账不弹窗）
   function maybeCertAlert(page) {
-    if (page !== 'warehouse' && page !== 'certificates') return;
+    if (page !== 'certificates') return;
     if (!App.can('certificates')) return;
     if (certAlertShowing) return;
     const cid = App.state.companyId;
@@ -172,7 +172,7 @@
         `<div class="help-steps">` +
         `<div class="help-step"><div class="n">财务部</div><div class="t">日常账务 · 项目与发票 · 统计与分析</div><div class="d">流水表、报销登记、项目编码库、发票查询统计、供应商库、项目回款统计、保证金查询、汇总查询统计。延续原有记账与报表流程，首页显示各账户余额合计与保证金待退还金额。</div></div>` +
         `<div class="help-step"><div class="n">业务部</div><div class="t">合作项目结算</div><div class="d">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票 PDF / 税务局导出 Excel 识别，也可手动录入；数据独立保存，不写入财务部发票查询统计。可按项目编号查询并导出与《合作项目结算》同版式的 Excel。</div></div>` +
-        `<div class="help-step"><div class="n">综合部</div><div class="t">仓管台账 · 证书统计</div><div class="d">仓管台账包含参数表、入库记录、出库记录、库存统计四个小模块，支持导入现有《仓库台账》Excel；出库记录可按项目编码查询与导出，四类数据均支持批量删除。证书统计分为公司证书与人员证书，记录有效期，到期前 6 个月开始预警，剩余 3 个月或已过期时每次进入综合部栏目会弹窗提醒。</div></div>` +
+        `<div class="help-step"><div class="n">综合部</div><div class="t">仓管台账 · 证书统计</div><div class="d">仓管台账包含参数表、入库记录、出库记录、库存统计四个小模块，支持导入现有《仓库台账》Excel；出库记录可按项目编码查询与导出，四类数据均支持批量删除。证书统计分为公司证书与人员证书，记录有效期，到期前 6 个月开始预警，剩余 3 个月或已过期时每次进入证书统计栏目会弹窗提醒（仓管台账不弹窗）。</div></div>` +
         `</div>` +
         `<div class="mini-title"><span>首页与账号</span><span class="line"></span></div>` +
         `<ul class="help-list">` +

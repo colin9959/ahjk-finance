@@ -81,7 +81,7 @@ def favicon():
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, app="安徽交科", version="1.3.0")
+    return jsonify(ok=True, app="安徽交科", version="1.3.1")
 
 
 @app.errorhandler(ValueError)

@@ -732,8 +732,8 @@
       title: opts.title,
       size: opts.size || 'md',
       html: opts.html,
-      foot: `<button class="btn" type="button" data-close>取消</button>` +
-        `<button class="btn primary" type="button" data-submit>${esc(opts.submitText || '保存')}</button>`,
+      foot: opts.foot || (`<button class="btn" type="button" data-close>取消</button>` +
+        `<button class="btn primary" type="button" data-submit>${esc(opts.submitText || '保存')}</button>`),
       onMount: opts.onMount,
       onClose: opts.onClose,
     });

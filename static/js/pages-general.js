@@ -677,6 +677,26 @@
     return `<span class="muted">剩 ${d} 天</span>`;
   }
 
+  // 把人员证书按人员归并：同一人（身份证号相同，无身份证号时按姓名）只占一个序号，多本证书合并在该序号下
+  function certPersonGroups(persons) {
+    const map = new Map();
+    const out = [];
+    (persons || []).forEach((r) => {
+      const idc = String(r.id_card || '').replace(/\s+/g, '').toUpperCase();
+      const key = idc ? ('id:' + idc) : ('name:' + String(r.name || ''));
+      let g = map.get(key);
+      if (!g) {
+        g = { key, name: r.name || '', id_card: r.id_card || '', certs: [] };
+        map.set(key, g);
+        out.push(g);
+      } else if (!g.id_card && r.id_card) {
+        g.id_card = r.id_card;
+      }
+      g.certs.push(r);
+    });
+    return out;
+  }
+
   async function loadCerts(container) {
     const my = ++certSeq;
     container.innerHTML = loadingHtml('正在加载证书统计…');
@@ -699,15 +719,16 @@
     const types = d.types || [];
     const company = d.company || [];
     const persons = d.persons || [];
+    const personGroups = certPersonGroups(persons);
     const pgC = paginate('cert-company', company);
-    const pgP = paginate('cert-person', persons);
+    const pgP = paginate('cert-person', personGroups);
     const urgentAll = s.urgent_count || 0;
     const expiredAll = s.expired_count || 0;
 
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">综合部</span>证书统计</div>` +
-      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入综合部栏目（仓管台账 / 证书统计）时如有 3 个月内到期或已过期证书会弹窗提醒。</div></div>` +
+      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入“证书统计”栏目时如有 3 个月内到期或已过期证书会弹窗提醒（仓管台账不弹窗）。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button>` +
       `<button class="btn soft" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button>` +
@@ -716,10 +737,10 @@
 
     const stats =
       `<div class="stat-row">` +
-      `<div class="stat-card"><div class="label">证书总数</div><div class="value">${s.total_count || 0}<small> 本</small></div><div class="sub">公司证书 ${s.company_count || 0} · 人员证书 ${s.person_count || 0}</div></div>` +
+      `<div class="stat-card"><div class="label">证书总数</div><div class="value">${s.total_count || 0}<small> 本</small></div><div class="sub">公司证书 ${s.company_count || 0} · 人员证书 ${s.person_count || 0}${s.person_people_count ? `（${s.person_people_count} 人）` : ''}</div></div>` +
       `<div class="stat-card income"><div class="label">正常 / 长期有效</div><div class="value">${(s.ok_count || 0) + (s.long_count || 0)}<small> 本</small></div><div class="sub">正常 ${s.ok_count || 0} · 长期有效 ${s.long_count || 0}</div></div>` +
       `<div class="stat-card"><div class="label">6 个月内预警</div><div class="value">${s.warn_count || 0}<small> 本</small></div><div class="sub">到期前 6 个月开始预警</div></div>` +
-      `<div class="stat-card balance"><div class="label">3 个月内临期</div><div class="value">${urgentAll}<small> 本</small></div><div class="sub">剩余 3 个月，每次进入综合部提醒</div></div>` +
+      `<div class="stat-card balance"><div class="label">3 个月内临期</div><div class="value">${urgentAll}<small> 本</small></div><div class="sub">剩余 3 个月，每次进入证书统计提醒</div></div>` +
       `<div class="stat-card expense"><div class="label">已过期</div><div class="value">${expiredAll}<small> 本</small></div><div class="sub">请尽快办理延续</div></div>` +
       `</div>`;
 
@@ -769,24 +790,34 @@
           `</tr>`
         ).join('') + `</tbody></table></div>` + pagerHtml(pgC);
 
-    const personBody = !persons.length
+    const personBody = !personGroups.length
       ? emptyHtml('还没有人员证书', '点击右上方“新增人员证书”录入人员证书类别、证书编号及有效期。', '', 'shield')
-      : `<div class="table-wrap"><table class="tbl"><thead><tr>` +
+      : `<div class="table-wrap"><table class="tbl cert-person-tbl"><thead><tr>` +
         `<th class="w-chk"><input type="checkbox" data-cert-all="person" aria-label="全选本页" title="全选本页"></th>` +
         `<th class="w-idx">序号</th><th>姓名</th><th>身份证号</th><th>证书类别</th><th>证书编号</th><th>有效期至</th><th>状态</th><th>剩余时间</th><th>备注</th><th class="right">操作</th>` +
         `</tr></thead><tbody>` +
-        pgP.rows.map((r, i) =>
-          `<tr data-cert-row="person-${r.id}" class="${C.selPerson.has(r.id) ? 'sel' : ''}">` +
-          `<td class="w-chk"><input type="checkbox" data-cert-chk="person" data-id="${r.id}" ${C.selPerson.has(r.id) ? 'checked' : ''}></td>` +
-          `<td class="num dim">${pgP.start + i + 1}</td><td class="nowrap"><span class="strong" style="font-weight:600">${esc(r.name)}</span></td>` +
-          `<td class="mono small">${esc(r.id_card) || '—'}</td>` +
-          `<td class="nowrap">${esc(r.cert_type)}</td><td class="mono">${esc(r.cert_no) || '—'}</td>` +
-          `<td class="mono nowrap">${r.long_term ? '长期有效' : esc(r.expiry_date) || '—'}</td>` +
-          `<td class="nowrap">${certBadge(r)}</td><td class="nowrap small">${certDays(r)}</td>` +
-          `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-          `<td class="ops"><button class="btn link" type="button" data-cert-edit="person" data-id="${r.id}">编辑</button><button class="btn link danger" type="button" data-cert-del="person" data-id="${r.id}">删除</button></td>` +
-          `</tr>`
-        ).join('') + `</tbody></table></div>` + pagerHtml(pgP);
+        pgP.rows.map((g, gi) => {
+          const n = g.certs.length;
+          return g.certs.map((r, ci) => {
+            const first = ci === 0;
+            const lead = first
+              ? `<td class="num dim" rowspan="${n}">${pgP.start + gi + 1}</td>` +
+                `<td class="nowrap cert-person-cell" rowspan="${n}"><span class="strong" style="font-weight:600">${esc(g.name)}</span>${n > 1 ? ` <span class="badge outline" title="该人员共有 ${n} 本证书">${n} 本</span>` : ''}</td>` +
+                `<td class="mono small cert-person-cell" rowspan="${n}">${esc(g.id_card) || '—'}</td>`
+              : '';
+            return (
+              `<tr data-cert-row="person-${r.id}" data-cert-group="${esc(g.key)}" class="${C.selPerson.has(r.id) ? 'sel' : ''} ${first ? 'cert-group-first' : 'cert-subrow'}">` +
+              `<td class="w-chk"><input type="checkbox" data-cert-chk="person" data-id="${r.id}" ${C.selPerson.has(r.id) ? 'checked' : ''}></td>` +
+              lead +
+              `<td class="nowrap">${esc(r.cert_type)}</td><td class="mono">${esc(r.cert_no) || '—'}</td>` +
+              `<td class="mono nowrap">${r.long_term ? '长期有效' : esc(r.expiry_date) || '—'}</td>` +
+              `<td class="nowrap">${certBadge(r)}</td><td class="nowrap small">${certDays(r)}</td>` +
+              `<td class="small muted">${esc(r.remark) || '—'}</td>` +
+              `<td class="ops"><button class="btn link" type="button" data-cert-edit="person" data-id="${r.id}">编辑</button><button class="btn link danger" type="button" data-cert-del="person" data-id="${r.id}">删除</button></td>` +
+              `</tr>`
+            );
+          }).join('');
+        }).join('') + `</tbody></table></div>` + pagerHtml(pgP);
 
     const compCard =
       `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>公司证书 <span class="badge outline">${s.company_count || 0} 本</span></div>` +
@@ -795,8 +826,8 @@
       `<div class="card-body">${selBar('company', C.selCompany)}${compBody}</div></div>`;
 
     const personCard =
-      `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>人员证书 <span class="badge outline">${s.person_count || 0} 本</span></div>` +
-      `<div class="card-sub">建造师、安全生产考核合格证书、职称证书、八大员、特种工证书及其他证书</div></div>` +
+      `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>人员证书 <span class="badge outline">${s.person_count || 0} 本</span>${s.person_people_count ? `<span class="badge outline">${s.person_people_count} 人</span>` : ''}</div>` +
+      `<div class="card-sub">建造师、安全生产考核合格证书、职称证书、八大员、特种工证书及其他证书；同一人员多本证书合并在同一序号</div></div>` +
       `<div class="page-actions"><button class="btn primary sm" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button></div></div>` +
       `<div class="card-body">${selBar('person', C.selPerson)}${personBody}</div></div>`;
 
@@ -919,51 +950,164 @@
   function openCertModal(container, kind, rec) {
     const isEdit = !!rec;
     const types = (C.data && C.data.types) || ['建造师', '安全生产考核合格证书', '职称证书', '八大员', '特种工证书', '其他证书'];
-    const d = rec || { name: '', cert_no: '', id_card: '', cert_type: types[0] || '', long_term: 0, expiry_date: '', remark: '' };
     const isPerson = kind === 'person';
-    const html =
-      `<div class="form-grid">` +
-      `<div class="field span-2"><label class="req">${isPerson ? '姓名' : '证书名称'}</label><input class="input" name="name" value="${esc(d.name || '')}" maxlength="120"></div>` +
-      (isPerson
-        ? `<div class="field"><label class="req">证书类别</label><select class="select" name="cert_type">` +
-          types.map((t) => `<option value="${esc(t)}" ${d.cert_type === t ? 'selected' : ''}>${esc(t)}</option>`).join('') +
-          `</select></div>` +
-          `<div class="field"><label>身份证号</label><input class="input mono" name="id_card" value="${esc(d.id_card || '')}" maxlength="40"></div>`
-        : '') +
-      `<div class="field"><label>证书编号</label><input class="input mono" name="cert_no" value="${esc(d.cert_no || '')}" maxlength="120"></div>` +
-      `<div class="field"><label>有效期至</label><input class="input" type="date" name="expiry_date" value="${esc(d.expiry_date || '')}"></div>` +
-      `<div class="field span-2"><label class="check-line"><input type="checkbox" name="long_term" ${d.long_term ? 'checked' : ''}> 长期有效（无固定到期日，无需填写有效期）</label></div>` +
-      `<div class="field span-2"><label>备注</label><input class="input" name="remark" value="${esc(d.remark || '')}" maxlength="300"></div>` +
-      `</div>` +
-      `<div class="hint" style="margin-top:10px">到期前 6 个月开始预警（蓝色）；剩余 3 个月为临期（黄色），已过期标红；每次进入综合部栏目时会弹窗提醒 3 个月内到期或已过期的证书。</div>`;
+    const multi = isPerson && !isEdit;
+    const hint = `<div class="hint" style="margin-top:10px">到期前 6 个月开始预警（蓝色）；剩余 3 个月为临期（黄色），已过期标红；每次进入“证书统计”栏目时会弹窗提醒 3 个月内到期或已过期的证书（仓管台账不弹窗）。</div>`;
+    const certTypeOptions = (cur) => types.map((t) => `<option value="${esc(t)}" ${cur === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
+
+    function personEntryHtml(idx, v) {
+      const d = v || { cert_type: types[0] || '', cert_no: '', long_term: 0, expiry_date: '', remark: '' };
+      return (
+        `<div class="cert-entry" data-cert-entry>` +
+        `<div class="cert-entry-head"><span class="cert-entry-title">证书 <b data-cert-no>${idx}</b></span>` +
+        `<button class="btn link danger" type="button" data-cert-remove>移除</button></div>` +
+        `<div class="form-grid">` +
+        `<div class="field"><label class="req">证书类别</label><select class="select" name="cert_type">${certTypeOptions(d.cert_type)}</select></div>` +
+        `<div class="field"><label>证书编号</label><input class="input mono" name="cert_no" value="${esc(d.cert_no || '')}" maxlength="120"></div>` +
+        `<div class="field"><label>有效期至</label><input class="input" type="date" name="expiry_date" value="${esc(d.expiry_date || '')}"></div>` +
+        `<div class="field"><label class="check-line"><input type="checkbox" name="long_term" ${d.long_term ? 'checked' : ''}> 长期有效（无固定到期日）</label></div>` +
+        `<div class="field span-2"><label>备注</label><input class="input" name="remark" value="${esc(d.remark || '')}" maxlength="300"></div>` +
+        `</div>` +
+        `</div>`
+      );
+    }
+
+    let html, foot;
+    if (isPerson) {
+      const base = rec || { name: '', id_card: '' };
+      html =
+        `<div class="form-grid">` +
+        `<div class="field"><label class="req">姓名</label><input class="input" name="name" value="${esc(base.name || '')}" maxlength="60"></div>` +
+        `<div class="field"><label>身份证号</label><input class="input mono" name="id_card" value="${esc(base.id_card || '')}" maxlength="40"></div>` +
+        `</div>` +
+        `<div class="cert-entries" data-cert-entries>${personEntryHtml(1, rec)}</div>` +
+        hint;
+      if (multi) {
+        foot = `<button class="btn soft left" type="button" data-cert-add>${ico('plus')}增加证书</button>` +
+          `<button class="btn" type="button" data-close>取消</button>` +
+          `<button class="btn primary" type="button" data-submit>保存证书</button>`;
+      }
+    } else {
+      const d = rec || { name: '', cert_no: '', long_term: 0, expiry_date: '', remark: '' };
+      html =
+        `<div class="form-grid">` +
+        `<div class="field span-2"><label class="req">证书名称</label><input class="input" name="name" value="${esc(d.name || '')}" maxlength="120"></div>` +
+        `<div class="field"><label>证书编号</label><input class="input mono" name="cert_no" value="${esc(d.cert_no || '')}" maxlength="120"></div>` +
+        `<div class="field"><label>有效期至</label><input class="input" type="date" name="expiry_date" value="${esc(d.expiry_date || '')}"></div>` +
+        `<div class="field span-2"><label class="check-line"><input type="checkbox" name="long_term" ${d.long_term ? 'checked' : ''}> 长期有效（无固定到期日，无需填写有效期）</label></div>` +
+        `<div class="field span-2"><label>备注</label><input class="input" name="remark" value="${esc(d.remark || '')}" maxlength="300"></div>` +
+        `</div>` + hint;
+    }
+
     formModal({
-      title: isEdit ? `编辑${certLabel(kind)}` : `新增${certLabel(kind)}`, size: 'md', html,
+      title: isEdit ? `编辑${certLabel(kind)}` : `新增${certLabel(kind)}`, size: 'md', html, foot,
       submitText: isEdit ? '保存修改' : '保存证书',
-      onMount: (el) => {
-        const lt = el.querySelector('[name="long_term"]');
-        const ex = el.querySelector('[name="expiry_date"]');
-        const sync = () => { ex.disabled = lt.checked; if (lt.checked) ex.value = ''; };
-        lt.addEventListener('change', sync);
-        sync();
+      onMount: (el, modal) => {
+        const entriesBox = el.querySelector('[data-cert-entries]');
+        const syncEntry = (entry) => {
+          const lt = entry.querySelector('[name="long_term"]');
+          const ex = entry.querySelector('[name="expiry_date"]');
+          if (!lt || !ex) return;
+          ex.disabled = lt.checked;
+          if (lt.checked) ex.value = '';
+        };
+        const renumber = () => {
+          const list = Array.from(entriesBox.querySelectorAll('[data-cert-entry]'));
+          list.forEach((entry, i) => {
+            const no = entry.querySelector('[data-cert-no]');
+            if (no) no.textContent = String(i + 1);
+            const rm = entry.querySelector('[data-cert-remove]');
+            if (rm) rm.hidden = list.length <= 1;
+          });
+        };
+        entriesBox.querySelectorAll('[data-cert-entry]').forEach(syncEntry);
+        renumber();
+        entriesBox.addEventListener('change', (e) => {
+          const t = e.target;
+          if (t && t.name === 'long_term') {
+            const entry = t.closest('[data-cert-entry]');
+            if (entry) syncEntry(entry);
+          }
+        });
+        entriesBox.addEventListener('click', (e) => {
+          const btn = e.target && e.target.closest ? e.target.closest('[data-cert-remove]') : null;
+          if (!btn) return;
+          const list = entriesBox.querySelectorAll('[data-cert-entry]');
+          if (list.length <= 1) return;
+          const entry = btn.closest('[data-cert-entry]');
+          if (entry) entry.remove();
+          renumber();
+        });
+        const addBtn = modal && modal.foot ? modal.foot.querySelector('[data-cert-add]') : null;
+        if (addBtn) {
+          addBtn.addEventListener('click', () => {
+            const list = entriesBox.querySelectorAll('[data-cert-entry]');
+            if (list.length >= 30) { toast('一次最多录入 30 本证书', 'warn'); return; }
+            entriesBox.insertAdjacentHTML('beforeend', personEntryHtml(list.length + 1));
+            const added = entriesBox.querySelectorAll('[data-cert-entry]')[list.length];
+            if (added) {
+              syncEntry(added);
+              const sel = added.querySelector('[name="cert_type"]');
+              if (sel) sel.focus();
+              if (added.scrollIntoView) added.scrollIntoView({ block: 'nearest' });
+            }
+            renumber();
+          });
+        }
       },
       onSubmit: async (m) => {
         const name = fieldVal(m.el, 'name');
         if (!name) throw new Error(isPerson ? '请填写姓名' : '请填写证书名称');
-        const isLong = m.el.querySelector('[name="long_term"]').checked;
-        const expiry = fieldVal(m.el, 'expiry_date');
-        if (!isLong && !expiry) throw new Error('请填写有效期，或勾选“长期有效”');
-        const payload = {
-          name, cert_no: fieldVal(m.el, 'cert_no'),
-          long_term: isLong ? 1 : 0, expiry_date: isLong ? '' : expiry,
-          remark: fieldVal(m.el, 'remark'),
-        };
         if (isPerson) {
-          payload.cert_type = fieldVal(m.el, 'cert_type');
-          payload.id_card = fieldVal(m.el, 'id_card');
+          const idCard = fieldVal(m.el, 'id_card');
+          const entries = Array.from(m.el.querySelectorAll('[data-cert-entry]'));
+          const certs = [];
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            const certType = entry.querySelector('[name="cert_type"]').value;
+            const isLong = entry.querySelector('[name="long_term"]').checked;
+            const expiry = (entry.querySelector('[name="expiry_date"]').value || '').trim();
+            if (!certType) throw new Error(`第 ${i + 1} 本证书：请选择证书类别`);
+            if (!isLong && !expiry) throw new Error(`第 ${i + 1} 本证书：请填写有效期，或勾选“长期有效”`);
+            certs.push({
+              cert_type: certType,
+              cert_no: (entry.querySelector('[name="cert_no"]').value || '').trim(),
+              long_term: isLong ? 1 : 0,
+              expiry_date: isLong ? '' : expiry,
+              remark: (entry.querySelector('[name="remark"]').value || '').trim(),
+            });
+          }
+          if (!certs.length) throw new Error('请至少填写一本证书');
+          if (isEdit) {
+            const payload = Object.assign({ name, id_card: idCard }, certs[0]);
+            await api(`/api/certificates/person/${rec.id}`, { method: 'PUT', body: payload });
+            toast('人员证书已更新', 'ok');
+          } else if (certs.length === 1) {
+            await api('/api/certificates/person', {
+              method: 'POST',
+              body: Object.assign({ company_id: App.state.companyId, name, id_card: idCard }, certs[0]),
+            });
+            toast('人员证书已新增', 'ok');
+          } else {
+            await api('/api/certificates/person/batch-create', {
+              method: 'POST',
+              body: { company_id: App.state.companyId, name, id_card: idCard, certs },
+            });
+            toast(`已新增 ${certs.length} 本人员证书`, 'ok');
+          }
+        } else {
+          const isLong = m.el.querySelector('[name="long_term"]').checked;
+          const expiry = fieldVal(m.el, 'expiry_date');
+          if (!isLong && !expiry) throw new Error('请填写有效期，或勾选“长期有效”');
+          const payload = {
+            name, cert_no: fieldVal(m.el, 'cert_no'),
+            long_term: isLong ? 1 : 0, expiry_date: isLong ? '' : expiry,
+            remark: fieldVal(m.el, 'remark'),
+          };
+          if (isEdit) await api(`/api/certificates/company/${rec.id}`, { method: 'PUT', body: payload });
+          else await api('/api/certificates/company', { method: 'POST', body: Object.assign({ company_id: App.state.companyId }, payload) });
+          toast(isEdit ? '公司证书已更新' : '公司证书已新增', 'ok');
         }
-        if (isEdit) await api(`/api/certificates/${kind}/${rec.id}`, { method: 'PUT', body: payload });
-        else await api(`/api/certificates/${kind}`, { method: 'POST', body: Object.assign({ company_id: App.state.companyId }, payload) });
-        toast(isEdit ? `${certLabel(kind)}已更新` : `${certLabel(kind)}已新增`, 'ok');
         await loadCerts(container);
       },
     });
