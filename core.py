@@ -180,6 +180,39 @@ def project_lookup(conn, company_id: int, code: str):
     return dict(row) if row else None
 
 
+_PROJ_CODE_RE = re.compile(r"^([A-Za-z]+)([0-9]*)$")
+
+
+def project_code_sort_key(code):
+    """项目编码排序键：AHJK 开头排首位；其后按字母前缀（A→B→C…）、年份、尾数升序；
+    其它无法解析的编码排在最后，按编码原文排序。"""
+    c = (code or "").strip().upper()
+    m = _PROJ_CODE_RE.match(c)
+    letters, digits = (m.group(1), m.group(2)) if m else (c, "")
+    if letters.startswith("AHJK"):
+        num = int(digits) if digits else 0
+        return (0, letters, 0, num, c)
+    if letters and "A" <= letters[0] <= "Z" and letters.isascii():
+        if digits:
+            if len(digits) >= 4:
+                year, tail = int(digits[:4]), int(digits[4:] or 0)
+            else:
+                year, tail = 0, int(digits)
+        else:
+            year, tail = 9999, 0
+        return (1, letters, year, tail, c)
+    return (2, "", 0, 0, c)
+
+
+def sort_projects(rows, renumber=True):
+    """按项目编码规则排序项目列表；renumber=True 时按新顺序重写展示用序号 seq（1..N，不写回数据库）。"""
+    out = sorted(rows, key=lambda r: project_code_sort_key(r.get("code")))
+    if renumber:
+        for i, r in enumerate(out, start=1):
+            r["seq"] = i
+    return out
+
+
 def tx_key(date_str, counterparty, income, expense):
     return (str(date_str), normalize_name(counterparty), round(float(income or 0), 2), round(float(expense or 0), 2))
 

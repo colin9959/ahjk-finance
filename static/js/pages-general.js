@@ -490,7 +490,7 @@
   function openWhOutModal(container, rec, refs) {
     const isEdit = !!rec;
     const d = rec || { date: todayStr(), wh_code: '', qty: '', picker: '', price: '', total: '', project_code: '', reason: '', remark: '' };
-    const projOpts = (refs.projects || []).map((p) => `<option value="${esc(p.code)}">${esc(p.name || '')}</option>`).join('');
+    const projOpts = `<option value="">不填写项目编码（可留空）</option>` + (refs.projects || []).map((p) => `<option value="${esc(p.code)}">${esc(p.code)}${p.name ? ' · ' + esc(p.name) : ''}</option>`).join('');
     formModal({
       title: isEdit ? '编辑出库记录' : '新增出库记录', size: 'lg',
       html:
@@ -499,7 +499,7 @@
         `<div class="field"><label class="req">仓库编码</label><input class="input mono" name="wh_code" list="dl-wh-out" value="${esc(d.wh_code || '')}" maxlength="60" autocomplete="off" placeholder="可从参数表选择">${whCodeDataList(refs, 'dl-wh-out')}</div>` +
         whItemField('数量', 'qty', d.qty, 'number', 'step="0.01"') +
         whItemField('领料人', 'picker', d.picker, '', 'maxlength="60"') +
-        `<div class="field"><label>项目编码</label><input class="input mono" name="project_code" list="dl-wh-proj" value="${esc(d.project_code || '')}" maxlength="60" autocomplete="off" placeholder="取自公司项目编码库，可留空"><datalist id="dl-wh-proj">${projOpts}</datalist><div class="hint">填写时必须在公司项目编码库中存在</div></div>` +
+        `<div class="field"><label>项目编码</label><select class="select" name="project_code" data-combo>${projOpts}</select><div class="hint">可输入项目编码或名称模糊搜索；填写时必须在公司项目编码库中存在，可留空</div></div>` +
         whItemField('单价', 'price', d.price, 'number', 'step="0.01" placeholder="留空取自参数表"') +
         whItemField('总价', 'total', d.total, 'number', 'step="0.01" placeholder="留空 = 数量 × 单价"') +
         whItemField('出库原因', 'reason', d.reason, '', 'maxlength="200" placeholder="如 项目领用 / 维修"') +
@@ -648,7 +648,7 @@
   // =====================================================================
   // 综合部 · 证书统计
   // =====================================================================
-  const C = { q: '', cert_type: '', data: null, selCompany: new Set(), selPerson: new Set() };
+  const C = { q: '', cert_type: '', data: null, selCompany: new Set(), selPerson: new Set(), expanded: new Set() };
   let certSeq = 0;
 
   function certReset() {
@@ -658,6 +658,7 @@
     C.data = null;
     C.selCompany.clear();
     C.selPerson.clear();
+    C.expanded.clear();
   }
 
   function certBadge(x) {
@@ -728,7 +729,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">综合部</span>证书统计</div>` +
-      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入“证书统计”栏目时如有 3 个月内到期或已过期证书会弹窗提醒（仓管台账不弹窗）。</div></div>` +
+      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，列表默认<b>折叠只显示第一本证书</b>，点击姓名旁的“N 本”可展开其余证书、再点“收起”折叠。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入“证书统计”栏目时如有 3 个月内到期或已过期证书会弹窗提醒（仓管台账不弹窗）。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button>` +
       `<button class="btn soft" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button>` +
@@ -798,12 +799,17 @@
         `</tr></thead><tbody>` +
         pgP.rows.map((g, gi) => {
           const n = g.certs.length;
-          return g.certs.map((r, ci) => {
+          const open = n > 1 && C.expanded.has(g.key);
+          const shown = open ? g.certs : g.certs.slice(0, 1);
+          const span = shown.length;
+          return shown.map((r, ci) => {
             const first = ci === 0;
             const lead = first
-              ? `<td class="num dim" rowspan="${n}">${pgP.start + gi + 1}</td>` +
-                `<td class="nowrap cert-person-cell" rowspan="${n}"><span class="strong" style="font-weight:600">${esc(g.name)}</span>${n > 1 ? ` <span class="badge outline" title="该人员共有 ${n} 本证书">${n} 本</span>` : ''}</td>` +
-                `<td class="mono small cert-person-cell" rowspan="${n}">${esc(g.id_card) || '—'}</td>`
+              ? `<td class="num dim" rowspan="${span}">${pgP.start + gi + 1}</td>` +
+                `<td class="nowrap cert-person-cell" rowspan="${span}"><span class="strong" style="font-weight:600">${esc(g.name)}</span>` +
+                (n > 1 ? ` <button class="cert-toggle" type="button" data-cert-toggle="${esc(g.key)}" title="${open ? '收起该人员的其余证书，只显示第一本' : `展开查看该人员全部 ${n} 本证书（其余 ${n - 1} 本已折叠）`}" aria-expanded="${open ? 'true' : 'false'}">${open ? '收起 ▴' : `${n} 本 ▾`}</button>` : '') +
+                `</td>` +
+                `<td class="mono small cert-person-cell" rowspan="${span}">${esc(g.id_card) || '—'}</td>`
               : '';
             return (
               `<tr data-cert-row="person-${r.id}" data-cert-group="${esc(g.key)}" class="${C.selPerson.has(r.id) ? 'sel' : ''} ${first ? 'cert-group-first' : 'cert-subrow'}">` +
@@ -827,7 +833,7 @@
 
     const personCard =
       `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>人员证书 <span class="badge outline">${s.person_count || 0} 本</span>${s.person_people_count ? `<span class="badge outline">${s.person_people_count} 人</span>` : ''}</div>` +
-      `<div class="card-sub">建造师、安全生产考核合格证书、职称证书、八大员、特种工证书及其他证书；同一人员多本证书合并在同一序号</div></div>` +
+      `<div class="card-sub">建造师、安全生产考核合格证书、职称证书、八大员、特种工证书及其他证书；同一人员多本证书合并在同一序号，默认只显示第一本证书，点击“N 本”展开其余</div></div>` +
       `<div class="page-actions"><button class="btn primary sm" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button></div></div>` +
       `<div class="card-body">${selBar('person', C.selPerson)}${personBody}</div></div>`;
 
@@ -858,6 +864,11 @@
 
     App.bindPager(container, 'cert-company', () => paintCerts(container));
     App.bindPager(container, 'cert-person', () => paintCerts(container));
+    container.querySelectorAll('[data-cert-toggle]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.certToggle;
+      if (C.expanded.has(k)) C.expanded.delete(k); else C.expanded.add(k);
+      paintCerts(container);
+    }));
 
     const syncCert = (kind) => {
       const sel = kind === 'company' ? C.selCompany : C.selPerson;

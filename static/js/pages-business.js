@@ -169,7 +169,7 @@
       title: '新建合作项目结算', size: 'md',
       html:
         `<div class="form-grid">` +
-        `<div class="field span-2"><label class="req">项目编码（取自公司项目编码库）</label><select class="select" name="project_code">${opts}</select></div>` +
+        `<div class="field span-2"><label class="req">项目编码（取自公司项目编码库）</label><select class="select" name="project_code" data-combo>${opts}</select></div>` +
         `<div class="field span-2"><label>备注</label><input class="input" name="remark" maxlength="300" placeholder="可留空，后续也可编辑"></div>` +
         `</div>` +
         noticeHtml('info', '项目名称随公司项目编码库同步显示；开票信息、回款、成本发票、支付与收费明细均只保存在本项目结算台账中，不纳入财务部发票查询统计。') +
@@ -285,12 +285,12 @@
       statCard('expense', '支付合计', s.payment_total, `${counts.payments || 0} 笔支付`) +
       statCard('balance', '收费情况合计', s.fee_total, `${counts.fees || 0} 笔收费`) +
       statCard('', '发票剩余金额合计', s.invoice_remaining_total, '按成本票销售单位累计剩余') +
-      statCard('', '库存金额（当前）', s.stock_remaining, '首次=成本票含税合计−首笔支付') +
+      statCard('', '库存金额（当前）', s.stock_remaining, '首次=回款金额−首笔支付') +
       `</div>` +
       noticeHtml('info',
         `计算口径：<b>进项税差额</b> = 开票税额合计 − 预缴税款税额合计 − 成本发票税额合计（成本发票为增值税普通发票时税额记 “-”，不计入成本税额合计）；` +
         `<b>成本票差额</b> = 开票信息含税金额 − 成本发票含税金额；<b>发票剩余金额</b>按成本票销售单位分别累计：首次 = 该单位成本票含税合计 − 本次支付，之后 = 上次剩余 − 本次支付；` +
-        `<b>库存金额</b>：首次 = 成本发票含税金额合计 − 本次支付，之后 = 上次库存金额 − 本次支付。`
+        `<b>库存金额</b>：首次 = 回款金额 − 本次支付，之后 = 上次库存金额 − 本次支付。`
       );
 
     // 1. 开票信息
@@ -627,7 +627,7 @@
         `<div class="hint">勾选关联后，本笔支付按所选销售单位累计冲减“发票剩余金额”，收款单位名称可与销售单位不同。</div></div>` +
         `<div class="field span-2"><label>说明 / 备注</label><input class="input" name="remark" value="${esc(d.remark || '')}" maxlength="200"></div>` +
         `</div>` +
-        noticeHtml('info', '发票剩余金额：该销售单位首次 = 该单位成本发票含税金额合计 − 本次支付，之后 = 上次剩余金额 − 本次支付；库存金额：首次 = 成本发票含税金额合计 − 本次支付，之后 = 上次库存金额 − 本次支付。'),
+        noticeHtml('info', '发票剩余金额：该销售单位首次 = 该单位成本发票含税金额合计 − 本次支付，之后 = 上次剩余金额 − 本次支付；库存金额：首次 = 回款金额 − 本次支付，之后 = 上次库存金额 − 本次支付。'),
       submitText: isEdit ? '保存修改' : '保存支付',
       onMount: (el) => {
         const chk = el.querySelector('[name="need_link"]');

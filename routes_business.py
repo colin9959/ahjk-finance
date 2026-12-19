@@ -6,7 +6,7 @@
   进项税差额 = 开票信息税额合计 - 预缴税款税额合计 - 成本发票税额合计（普票税额记为 -，不计入）
   成本票差额 = 开票信息含税金额合计 - 成本发票含税金额合计
   发票剩余金额：按成本发票销售单位累计，首次 = 该单位发票含税合计 - 本次支付，之后 = 上次剩余 - 本次支付
-  库存金额：首笔 = 成本发票含税合计 - 本次支付，之后 = 上次库存金额 - 本次支付
+  库存金额：首笔 = 回款金额 - 本次支付，之后 = 上次库存金额 - 本次支付
 """
 import io
 import re
@@ -163,7 +163,7 @@ def _compute_settlement(conn, st):
         p["invoice_remaining"] = _r2(prev_inv[ek] - p["amount"])
         prev_inv[ek] = p["invoice_remaining"]
         if stock_prev is None:
-            stock_prev = cost_total
+            stock_prev = receipt_total
         p["stock_remaining"] = _r2(stock_prev - p["amount"])
         stock_prev = p["stock_remaining"]
         p["effective_supplier"] = eff
@@ -183,7 +183,7 @@ def _compute_settlement(conn, st):
         "receipt_total": receipt_total,
         "payment_total": payment_total,
         "fee_total": fee_total,
-        "stock_remaining": cost_total if stock_prev is None else stock_prev,
+        "stock_remaining": receipt_total if stock_prev is None else stock_prev,
         "invoice_remaining_total": _r2(sum(prev_inv.values())),
         "counts": {
             "invoices": len(invoices), "receipts": len(receipts), "cost_invoices": len(costs),

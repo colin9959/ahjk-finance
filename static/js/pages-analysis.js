@@ -1158,6 +1158,7 @@
       seen[c.toUpperCase()] = 1;
       list.push({ code: c, name: g.project_name || '', outside: true });
     });
+    list.sort((a, b) => App.compareProjectCodes(a.code, b.code));
     let html = `<option value="">全部项目</option>` +
       `<option value="__none__" ${selected === '__none__' ? 'selected' : ''}>未关联项目</option>` +
       list.map((p) => `<option value="${esc(p.code)}" ${selected && selected !== '__none__' && selected.toUpperCase() === p.code.toUpperCase() ? 'selected' : ''}>${esc(p.code)}${p.name ? ' · ' + esc(p.name) : ''}${p.outside ? '（库外）' : ''}</option>`).join('');
@@ -1189,7 +1190,7 @@
       `</div></div>` +
       `<div class="toolbar" id="rb-filters">` +
       rangeFieldHtml(f, '日期区间（按支付日期）') + quickRangeHtml(f) +
-      `<div class="field"><label>项目编码</label><select class="select" data-f="project" style="width:210px">${rbProjectOptions(f.project)}</select></div>` +
+      `<div class="field"><label>项目编码</label><select class="select" data-f="project" data-combo data-combo-tip="输入项目编码或名称模糊搜索" style="width:210px">${rbProjectOptions(f.project)}</select></div>` +
       `<div class="field"><label>费用类型</label><select class="select" data-f="type" style="width:150px">${typeOptions(f.type, { onlyExpense: true, emptyLabel: '全部费用类型', activeOnly: false })}</select></div>` +
       `<div class="field grow"><label>关键字</label><input class="input" data-f="q" value="${esc(f.q)}" placeholder="搜索支付对象 / 报销内容 / 备注，回车查询"></div>` +
       `<button class="btn soft" type="button" data-act="query">${ico('search')}查询</button>` +
@@ -1197,6 +1198,7 @@
       `</div>` +
       `<div id="rb-dyn"></div>`;
 
+    App.enhanceCombos(container);
     container.querySelector('[data-act="import"]').addEventListener('click', () => openReimbImport(container));
     container.querySelector('[data-act="new"]').addEventListener('click', () => reimbModal(container, null));
     container.querySelector('[data-act="export"]').addEventListener('click', () => {
@@ -1426,7 +1428,7 @@
       `<div class="field"><label class="req">支付对象</label><input class="input" name="payee" value="${esc(d.payee || '')}" placeholder="收款人 / 垫付人 / 报销人" maxlength="100"></div>` +
       `<div class="field"><label class="req">支付金额（元）</label><input class="input" type="number" step="0.01" min="0" name="amount" value="${d.amount ? d.amount : ''}" placeholder="0.00"></div>` +
       `<div class="field"><label class="req">类型（决定汇总归入的费用小类）</label><select class="select" name="type">${typeOptions(d.type || '', { onlyExpense: true, emptyLabel: '请选择费用类型', activeOnly: false })}</select></div>` +
-      `<div class="field"><label>项目编码</label><select class="select" name="project_code">${projOptions}</select></div>` +
+      `<div class="field"><label>项目编码</label><select class="select" name="project_code" data-combo>${projOptions}</select></div>` +
       `<div class="field"><label>项目名称</label><input class="input" name="project_name" value="${esc(d.project_name || '')}" placeholder="选择项目编码后自动带出"></div>` +
       `<div class="field span-2"><label>报销内容（详细）</label><textarea class="textarea" name="content" placeholder="写明报销的具体事项，例如：XX项目现场差旅住宿费">${esc(d.content || '')}</textarea></div>` +
       `<div class="field"><label>支付方式</label><input class="input" name="pay_method" list="dl-pay" value="${esc(d.pay_method || '')}" placeholder="银行转账 / 微信 / 现金"><datalist id="dl-pay"><option value="银行转账"><option value="微信"><option value="支付宝"><option value="现金"><option value="个人垫付"><option value="冲抵往来"></datalist></div>` +

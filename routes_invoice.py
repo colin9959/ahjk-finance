@@ -14,6 +14,7 @@ from core import (
     query_int,
     range_args,
     range_body,
+    sort_projects,
     xlsx_response,
 )
 from db import db_session, now_str
@@ -89,10 +90,10 @@ def api_projects():
     where, params = _project_filters(request.args)
     with db_session() as conn:
         rows = [dict(r) for r in conn.execute(
-            f"SELECT * FROM projects{where} ORDER BY COALESCE(seq, 999999), code",
+            f"SELECT * FROM projects{where}",
             params,
         ).fetchall()]
-    return jsonify(ok=True, projects=rows)
+    return jsonify(ok=True, projects=sort_projects(rows))
 
 
 def _project_payload(conn, cid, data, existing=None):
@@ -268,7 +269,7 @@ def api_project_import_commit():
                     [cid, seq, code[:60]] + vals + [ts, ts],
                 )
                 inserted += 1
-        projects = [dict(r) for r in conn.execute("SELECT * FROM projects ORDER BY COALESCE(seq, 999999), code").fetchall()]
+        projects = sort_projects([dict(r) for r in conn.execute("SELECT * FROM projects").fetchall()])
     return jsonify(ok=True, inserted=inserted, updated=updated, skipped=skipped, projects=projects)
 
 
@@ -278,8 +279,8 @@ def api_export_projects():
     date_from, date_to = range_args()
     where, params = _project_filters(request.args)
     with db_session() as conn:
-        sql = f"SELECT * FROM projects{where} ORDER BY COALESCE(seq, 999999), code"
-        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        sql = f"SELECT * FROM projects{where}"
+        rows = sort_projects([dict(r) for r in conn.execute(sql, params).fetchall()])
     headers = ["序号", "项目编码", "项目名称", "合同金额", "签订日期", "项目来源", "甲方", "乙方", "开票税率", "项目负责人", "档案编号", "档案内容"]
     data_rows = [[r["seq"], r["code"], r["name"], r["contract_amount"], r["sign_date"], r["source"], r["party_a"],
                   r["party_b"], r["invoice_tax_rate"], r["manager"], r["archive_no"], r["archive_content"]] for r in rows]

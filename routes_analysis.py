@@ -17,6 +17,7 @@ from core import (
     project_lookup,
     query_int,
     range_args,
+    sort_projects,
     xlsx_response,
 )
 from db import (
@@ -706,7 +707,7 @@ def _collection_data(conn, cid, date_from, date_to, q=""):
     ignores = _collection_ignore_set(conn, cid)
     eff = _collection_effective(invs, receipts, flows, ignores, linked_flow_ids)
     # 项目编码库为同一账户下所有公司共用
-    projects = [dict(r) for r in conn.execute("SELECT * FROM projects ORDER BY COALESCE(seq, 999999), code").fetchall()]
+    projects = sort_projects([dict(r) for r in conn.execute("SELECT * FROM projects").fetchall()])
     pdata = {}
     for p in projects:
         pdata[p["code"]] = {"code": p["code"], "name": p["name"], "library": True, "seq": p["seq"]}

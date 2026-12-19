@@ -266,6 +266,276 @@
   }
   App.toast = toast;
 
+  // ------------------------------------------------------------------ 项目编码排序 / 可搜索下拉
+  // 排序规则（与后端 core.project_code_sort_key 一致）：AHJK 开头排首位；其后按字母前缀（A→B→C…）、
+  // 年份、尾数升序；无法解析的编码排最后。
+  function projectSortKey(code) {
+    const c = String(code == null ? '' : code).trim().toUpperCase();
+    const m = /^([A-Z]+)([0-9]*)$/.exec(c);
+    const letters = m ? m[1] : c;
+    const digits = m ? m[2] : '';
+    if (letters.indexOf('AHJK') === 0) return [0, letters, 0, digits ? Number(digits) : 0, c];
+    if (letters && letters[0] >= 'A' && letters[0] <= 'Z') {
+      let year = 0, tail = 0;
+      if (digits) {
+        if (digits.length >= 4) { year = Number(digits.slice(0, 4)); tail = Number(digits.slice(4) || 0); }
+        else { tail = Number(digits); }
+      } else { year = 9999; }
+      return [1, letters, year, tail, c];
+    }
+    return [2, '', 0, 0, c];
+  }
+  function compareKeys(a, b) {
+    const n = Math.max(a.length, b.length);
+    for (let i = 0; i < n; i++) {
+      const x = a[i], y = b[i];
+      if (x === y) continue;
+      if (typeof x === 'number' && typeof y === 'number') return x - y;
+      return String(x) < String(y) ? -1 : 1;
+    }
+    return 0;
+  }
+  function compareProjectCodes(a, b) { return compareKeys(projectSortKey(a), projectSortKey(b)); }
+  App.projectSortKey = projectSortKey;
+  App.compareProjectCodes = compareProjectCodes;
+
+  let comboPanelEl = null;
+  let comboCurrent = null;
+
+  function ensureComboPanel() {
+    if (comboPanelEl) return comboPanelEl;
+    comboPanelEl = document.createElement('div');
+    comboPanelEl.className = 'combo-panel';
+    comboPanelEl.hidden = true;
+    document.body.appendChild(comboPanelEl);
+    comboPanelEl.addEventListener('mousedown', (e) => {
+      e.preventDefault(); // 保持输入框焦点，避免先触发 blur
+      const btn = e.target && e.target.closest ? e.target.closest('.combo-opt') : null;
+      if (!btn || btn.disabled || btn.classList.contains('disabled')) return;
+      if (comboCurrent) comboCurrent.pick(Number(btn.dataset.idx));
+    });
+    return comboPanelEl;
+  }
+
+  function closeCombo() {
+    if (comboCurrent) {
+      const inst = comboCurrent;
+      comboCurrent = null;
+      if (inst.onClose) inst.onClose();
+    }
+    if (comboPanelEl) comboPanelEl.hidden = true;
+  }
+  App.closeCombo = closeCombo;
+
+  window.addEventListener('resize', () => { if (comboCurrent) comboCurrent.reposition(); });
+  document.addEventListener('scroll', () => { if (comboCurrent) comboCurrent.reposition(); }, true);
+
+  function enhanceCombo(sel) {
+    if (!sel || sel.dataset.comboDone === '1') return;
+    sel.dataset.comboDone = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'combo';
+    const inlineW = sel.style && sel.style.width;
+    if (inlineW) wrap.style.width = inlineW;
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    sel.classList.add('combo-native');
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'input combo-input';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'combo-clear';
+    clearBtn.title = '清除选择';
+    clearBtn.setAttribute('aria-label', '清除选择');
+    clearBtn.innerHTML = '&times;';
+    const caret = document.createElement('span');
+    caret.className = 'combo-caret';
+    caret.setAttribute('aria-hidden', 'true');
+    caret.textContent = '▾';
+    wrap.appendChild(input);
+    wrap.appendChild(clearBtn);
+    wrap.appendChild(caret);
+
+    let items = [];
+    let activeIdx = -1;
+    const inst = { pick: null, reposition: null, onClose: null };
+
+    function labelOf(opt) { return opt ? String(opt.textContent || '').replace(/\s+/g, ' ').trim() : ''; }
+    function defaultOpt() {
+      for (let i = 0; i < sel.options.length; i++) if (sel.options[i].value === '') return sel.options[i];
+      return sel.options[0] || null;
+    }
+    function syncInput() {
+      const o = sel.options[sel.selectedIndex] || null;
+      const def = !o || o.value === '';
+      const tip = sel.getAttribute('data-combo-tip') || '可输入项目编码或名称模糊搜索';
+      if (def) {
+        input.value = '';
+        input.placeholder = labelOf(o) || (sel.getAttribute('data-combo-placeholder') || '输入关键字搜索');
+        input.title = tip;
+        clearBtn.hidden = true;
+      } else {
+        input.value = labelOf(o);
+        input.placeholder = sel.getAttribute('data-combo-placeholder') || '输入关键字搜索';
+        input.title = labelOf(o);
+        clearBtn.hidden = false;
+      }
+    }
+    function buildItems(query) {
+      const terms = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+      items = [];
+      Array.from(sel.options).forEach((opt) => {
+        const label = labelOf(opt);
+        const hay = (label + ' ' + (opt.value || '')).toLowerCase();
+        if (terms.length && !terms.every((t) => hay.indexOf(t) >= 0)) return;
+        items.push({ opt, label, value: opt.value, disabled: !!opt.disabled });
+      });
+    }
+    function enabledIdx(from, step) {
+      if (!items.length) return -1;
+      let i = from;
+      for (let n = 0; n < items.length; n++) {
+        if (i < 0) i = items.length - 1;
+        if (i >= items.length) i = 0;
+        if (!items[i].disabled) return i;
+        i += step;
+      }
+      return -1;
+    }
+    function renderPanel() {
+      const panel = ensureComboPanel();
+      if (!items.length) {
+        panel.innerHTML = '<div class="combo-empty">没有匹配的项目编码，可换个关键字试试</div>';
+        return;
+      }
+      const cur = sel.value;
+      panel.innerHTML = items.map((it, i) => {
+        const parts = it.label.split(' · ');
+        const codeHtml = `<span class="combo-code">${esc(parts[0])}</span>`;
+        const nameHtml = parts.length > 1 ? `<span class="combo-name">${esc(parts.slice(1).join(' · '))}</span>` : '';
+        const special = it.value === '' || it.value.indexOf('__') === 0;
+        const cls = 'combo-opt' + (special ? ' special' : '') + (it.disabled ? ' disabled' : '') +
+          (i === activeIdx ? ' active' : '') + (it.value === cur ? ' selected' : '');
+        return `<button type="button" class="${cls}" data-idx="${i}" ${it.disabled ? 'disabled' : ''}>${codeHtml}${nameHtml}</button>`;
+      }).join('');
+    }
+    function placePanel() {
+      const panel = ensureComboPanel();
+      if (panel.hidden) return;
+      if (!document.body.contains(input)) { closeCombo(); return; }
+      const r = input.getBoundingClientRect();
+      if (!r.width && !r.height) { closeCombo(); return; }
+      const vw = window.innerWidth, vh = window.innerHeight;
+      panel.style.width = Math.max(220, Math.min(Math.max(r.width, 260), vw - 16)) + 'px';
+      const h = panel.offsetHeight;
+      const left = Math.max(8, Math.min(r.left, vw - panel.offsetWidth - 8));
+      let top = r.bottom + 4;
+      if (top + h > vh - 8 && r.top - h - 4 > 8) top = r.top - h - 4;
+      panel.style.left = left + 'px';
+      panel.style.top = top + 'px';
+      const act = panel.querySelector('.combo-opt.active');
+      if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+    }
+    inst.reposition = placePanel;
+
+    function open(query) {
+      if (comboCurrent && comboCurrent !== inst) closeCombo();
+      buildItems(query);
+      const curIdx = items.findIndex((it) => it.value === sel.value && !it.disabled);
+      activeIdx = curIdx >= 0 ? curIdx : enabledIdx(0, 1);
+      renderPanel();
+      const panel = ensureComboPanel();
+      panel.hidden = false;
+      comboCurrent = inst;
+      placePanel();
+    }
+    function pick(i) {
+      const it = items[i];
+      if (!it || it.disabled) return;
+      const changed = sel.value !== it.value;
+      if (changed) sel.value = it.value;
+      syncInput();
+      closeCombo();
+      input.blur();
+      if (changed) sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    inst.pick = pick;
+
+    function moveActive(step) {
+      if (!items.length) return;
+      const start = activeIdx < 0 ? (step > 0 ? -1 : items.length) : activeIdx + step;
+      const next = enabledIdx(start, step);
+      if (next < 0) return;
+      activeIdx = next;
+      const panel = ensureComboPanel();
+      panel.querySelectorAll('.combo-opt').forEach((b, i) => b.classList.toggle('active', i === activeIdx));
+      const act = panel.querySelector('.combo-opt.active');
+      if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+    }
+
+    input.addEventListener('focus', () => {
+      syncInput();
+      open('');
+      try { input.select(); } catch (e) { /* ignore */ }
+    });
+    input.addEventListener('click', () => {
+      if (comboCurrent !== inst) { syncInput(); open(''); }
+    });
+    input.addEventListener('input', () => { open(input.value); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (comboCurrent !== inst) { open(''); } else { moveActive(1); }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (comboCurrent !== inst) { open(''); } else { moveActive(-1); }
+      } else if (e.key === 'Enter') {
+        if (comboCurrent === inst) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (activeIdx >= 0) pick(activeIdx);
+        }
+      } else if (e.key === 'Escape') {
+        if (comboCurrent === inst) {
+          e.preventDefault();
+          e.stopPropagation();
+          syncInput();
+          closeCombo();
+          input.blur();
+        }
+      }
+    });
+    input.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (comboCurrent === inst) { syncInput(); closeCombo(); }
+      }, 150);
+    });
+    clearBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    clearBtn.addEventListener('click', () => {
+      const d = defaultOpt();
+      if (!d) return;
+      const changed = sel.value !== d.value;
+      sel.value = d.value;
+      syncInput();
+      closeCombo();
+      if (changed) sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    syncInput();
+    sel._combo = { sync: syncInput, close: () => { if (comboCurrent === inst) closeCombo(); } };
+  }
+
+  // 把容器内所有 select[data-combo] 升级为可模糊搜索的下拉框（保留原 select 作为取值来源）
+  function enhanceCombos(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('select[data-combo]').forEach((sel) => enhanceCombo(sel));
+  }
+  App.enhanceCombos = enhanceCombos;
+
   // ------------------------------------------------------------------ 弹窗 / 抽屉
   const layers = [];
   document.addEventListener('keydown', (e) => {
@@ -294,11 +564,13 @@
     body.innerHTML = opts.html || '';
     if (foot) foot.innerHTML = opts.foot || '';
     if (hasHead) mask.querySelector('.modal-head').innerHTML = `<div class="modal-title">${opts.title || ''}</div><button class="modal-x" type="button" aria-label="关闭">&times;</button>`;
+    enhanceCombos(card);
     let closed = false;
     const layer = { dismissable: opts.dismissable !== false, close: () => close() };
     function close() {
       if (closed) return;
       closed = true;
+      if (comboCurrent) closeCombo();
       const i = layers.indexOf(layer);
       if (i >= 0) layers.splice(i, 1);
       mask.classList.add('closing');
@@ -320,7 +592,7 @@
     renderIcons(mask);
     const handle = {
       el: card, mask, body, foot, close,
-      setBody(html) { body.innerHTML = html; renderIcons(body); },
+      setBody(html) { body.innerHTML = html; renderIcons(body); enhanceCombos(body); },
       setFoot(html) { if (foot) { foot.innerHTML = html; renderIcons(foot); } },
       setTitle(html) { const t = mask.querySelector('.modal-title'); if (t) t.innerHTML = html; },
       setBusy(on, text) {
@@ -358,11 +630,13 @@
     const foot = mask.querySelector('.drawer-foot');
     body.innerHTML = opts.html || '';
     if (foot) foot.innerHTML = opts.foot || '';
+    enhanceCombos(mask);
     let closed = false;
     const layer = { dismissable: true, close: () => close() };
     function close() {
       if (closed) return;
       closed = true;
+      if (comboCurrent) closeCombo();
       const i = layers.indexOf(layer);
       if (i >= 0) layers.splice(i, 1);
       mask.classList.add('closing');
@@ -380,7 +654,7 @@
     const handle = {
       el: drawer, mask, body, foot, close,
       setTitle(html, sub) { drawer.querySelector('.drawer-title').innerHTML = html; if (sub !== undefined) drawer.querySelector('.drawer-sub').innerHTML = sub; },
-      setBody(html) { body.innerHTML = html; renderIcons(body); },
+      setBody(html) { body.innerHTML = html; renderIcons(body); enhanceCombos(body); },
       setFoot(html) { if (foot) { foot.innerHTML = html; renderIcons(foot); } },
     };
     if (opts.onMount) opts.onMount(drawer, handle);

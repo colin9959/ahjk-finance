@@ -58,7 +58,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">03</span>项目编码库</div>` +
-      `<div class="page-desc">按项目编码表直接导入。项目编码用于销售发票的工程编号、报销登记以及回款统计；<b>同一账户下的所有公司共用同一份项目编码库</b>，任一公司新增、导入或修改后，其他公司立即可见可用；在销售发票中勾选项目编码后会自动带出工程名称。</div></div>` +
+      `<div class="page-desc">按项目编码表直接导入。项目编码用于销售发票的工程编号、报销登记以及回款统计；<b>同一账户下的所有公司共用同一份项目编码库</b>，任一公司新增、导入或修改后，其他公司立即可见可用；在销售发票中勾选项目编码后会自动带出工程名称。项目编码表按 <b>AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数</b>顺序排列；各模块选择项目编码的下拉框均可输入编码或名称模糊搜索。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn" type="button" data-act="import">${ico('upload')}导入项目编码表</button>` +
       `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增项目</button>` +
@@ -337,7 +337,7 @@
     let extra = '';
     if (isOut) {
       extra +=
-        `<div class="field"><label>项目编码</label><select class="select" data-f="project" style="width:210px">` +
+        `<div class="field"><label>项目编码</label><select class="select" data-f="project" data-combo data-combo-tip="输入项目编码或名称模糊搜索" style="width:210px">` +
         `<option value="">全部项目</option><option value="__unassigned__" ${f.project === '__unassigned__' ? 'selected' : ''}>未分配项目</option>` +
         inv.projects.map((p) => `<option value="${esc(p.code)}" ${f.project === p.code ? 'selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('') +
         `</select></div>`;
@@ -365,6 +365,7 @@
       `</div>` +
       `<div id="inv-dyn"></div>`;
 
+    App.enhanceCombos(container);
     container.querySelectorAll('#inv-tabs .tab').forEach((t) => t.addEventListener('click', () => {
       if (inv.kind === t.dataset.kind) return;
       inv.kind = t.dataset.kind;
@@ -990,7 +991,7 @@
       `<div class="field"><label>税额（元）</label><input class="input" type="number" step="0.01" name="tax_amount" value="${d.tax_amount ? d.tax_amount : ''}" placeholder="填写金额与税率后自动计算，可手动修改"></div>` +
       `<div class="field"><label>不含税金额（元）</label><input class="input" type="number" step="0.01" name="amount_excl" value="${d.amount_excl ? d.amount_excl : ''}" placeholder="自动计算，可修改"></div>` +
       `<div class="form-section span-2">项目归属与合同</div>` +
-      `<div class="field"><label>项目编码（勾选后自动带出工程名称）</label><select class="select" name="project_code">${projectSelectHtml(d.project_code || '')}</select></div>` +
+      `<div class="field"><label>项目编码（勾选后自动带出工程名称）</label><select class="select" name="project_code" data-combo>${projectSelectHtml(d.project_code || '')}</select></div>` +
       `<div class="field"><label>工程名称</label><input class="input" name="project_name" value="${esc(d.project_name || '')}" placeholder="选择项目编码后自动带出"></div>` +
       `<div class="field span-2"><label class="check-line" style="margin-top:2px"><input type="checkbox" name="has_contract" ${d.has_contract ? 'checked' : ''}> 有无合同（已签订合同请勾选）</label></div>` +
       `<div class="field span-2"><label>备注</label><input class="input" name="note" value="${esc(d.note || '')}" placeholder="选填"></div>` +
@@ -1139,7 +1140,7 @@
       html +=
         `<div class="mini-title"><span>项目归属</span><span class="line"></span><span class="small muted">勾选项目编码自动带出工程名称</span></div>` +
         `<div class="row" style="align-items:flex-end;gap:10px">` +
-        `<div class="field" style="flex:1 1 200px"><label>项目编码</label><select class="select" data-d="project_code">${projectSelectHtml(invv.project_code || '')}</select></div>` +
+        `<div class="field" style="flex:1 1 200px"><label>项目编码</label><select class="select" data-d="project_code" data-combo>${projectSelectHtml(invv.project_code || '')}</select></div>` +
         `<div class="field" style="flex:1 1 200px"><label>工程名称</label><input class="input" data-d="project_name" value="${esc(invv.project_name || '')}" placeholder="选择项目编码后自动带出"></div>` +
         `<label class="check-line" style="height:34px"><input type="checkbox" data-d="has_contract" ${invv.has_contract ? 'checked' : ''}> 有无合同</label>` +
         `<button class="btn primary" type="button" data-save-proj>保存项目归属</button>` +
