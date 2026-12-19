@@ -301,6 +301,7 @@
 
   let comboPanelEl = null;
   let comboCurrent = null;
+  let comboHover = false;
 
   function ensureComboPanel() {
     if (comboPanelEl) return comboPanelEl;
@@ -309,10 +310,28 @@
     comboPanelEl.hidden = true;
     document.body.appendChild(comboPanelEl);
     comboPanelEl.addEventListener('mousedown', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('.combo-opt') : null;
+      if (!btn) return; // 非选项区域（滚动条、空白）放行默认行为，允许鼠标拖动滚动条滑动列表
       e.preventDefault(); // 保持输入框焦点，避免先触发 blur
+      if (btn.disabled || btn.classList.contains('disabled')) return;
+      if (comboCurrent) comboCurrent.pick(Number(btn.dataset.idx));
+    });
+    // 鼠标滑入列表即高亮对应项：此时按回车或点击选中的就是当前指向的那一项
+    comboPanelEl.addEventListener('mousemove', (e) => {
+      if (!comboCurrent || !comboCurrent.hover) return;
       const btn = e.target && e.target.closest ? e.target.closest('.combo-opt') : null;
       if (!btn || btn.disabled || btn.classList.contains('disabled')) return;
-      if (comboCurrent) comboCurrent.pick(Number(btn.dataset.idx));
+      comboCurrent.hover(Number(btn.dataset.idx));
+    });
+    comboPanelEl.addEventListener('mouseenter', () => { comboHover = true; });
+    comboPanelEl.addEventListener('mouseleave', () => {
+      comboHover = false;
+      setTimeout(() => {
+        if (comboHover || !comboCurrent) return;
+        const inst = comboCurrent;
+        if (document.activeElement === inst.input) return;
+        inst.dismiss();
+      }, 150);
     });
     return comboPanelEl;
   }
@@ -328,7 +347,13 @@
   App.closeCombo = closeCombo;
 
   window.addEventListener('resize', () => { if (comboCurrent) comboCurrent.reposition(); });
-  document.addEventListener('scroll', () => { if (comboCurrent) comboCurrent.reposition(); }, true);
+  document.addEventListener('scroll', (e) => {
+    if (!comboCurrent) return;
+    const t = e.target;
+    // 下拉列表自身的滚动（鼠标滚轮 / 拖动滚动条）不重新定位，避免列表被拉回当前高亮项、无法滑动选择
+    if (comboPanelEl && (t === comboPanelEl || (t && comboPanelEl.contains && comboPanelEl.contains(t)))) return;
+    comboCurrent.reposition();
+  }, true);
 
   function enhanceCombo(sel) {
     if (!sel || sel.dataset.comboDone === '1') return;
@@ -362,7 +387,9 @@
 
     let items = [];
     let activeIdx = -1;
-    const inst = { pick: null, reposition: null, onClose: null };
+    let wheelAcc = 0;
+    let wheelAt = 0;
+    const inst = { pick: null, reposition: null, onClose: null, hover: null, dismiss: null, input };
 
     function labelOf(opt) { return opt ? String(opt.textContent || '').replace(/\s+/g, ' ').trim() : ''; }
     function defaultOpt() {
@@ -437,10 +464,21 @@
       if (top + h > vh - 8 && r.top - h - 4 > 8) top = r.top - h - 4;
       panel.style.left = left + 'px';
       panel.style.top = top + 'px';
-      const act = panel.querySelector('.combo-opt.active');
-      if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
     }
     inst.reposition = placePanel;
+
+    // 只滚动下拉面板本身（不用 scrollIntoView，避免把整页也带着滚，或把用户手动滑动的位置拉回去）
+    function scrollActiveIntoView() {
+      const panel = ensureComboPanel();
+      if (panel.hidden) return;
+      const act = panel.querySelector('.combo-opt.active');
+      if (!act) return;
+      const pr = panel.getBoundingClientRect();
+      const ar = act.getBoundingClientRect();
+      const pad = 4;
+      if (ar.top < pr.top + pad) panel.scrollTop -= (pr.top + pad - ar.top);
+      else if (ar.bottom > pr.bottom - pad) panel.scrollTop += (ar.bottom - (pr.bottom - pad));
+    }
 
     function open(query) {
       if (comboCurrent && comboCurrent !== inst) closeCombo();
@@ -450,8 +488,10 @@
       renderPanel();
       const panel = ensureComboPanel();
       panel.hidden = false;
+      panel.scrollTop = 0;
       comboCurrent = inst;
       placePanel();
+      scrollActiveIntoView();
     }
     function pick(i) {
       const it = items[i];
@@ -465,17 +505,27 @@
     }
     inst.pick = pick;
 
+    function setActive(idx) {
+      if (idx < 0 || idx >= items.length || idx === activeIdx) return;
+      activeIdx = idx;
+      const panel = ensureComboPanel();
+      panel.querySelectorAll('.combo-opt').forEach((b, i) => b.classList.toggle('active', i === activeIdx));
+    }
+    inst.hover = setActive; // 鼠标滑过时同步高亮项
+
     function moveActive(step) {
       if (!items.length) return;
       const start = activeIdx < 0 ? (step > 0 ? -1 : items.length) : activeIdx + step;
       const next = enabledIdx(start, step);
       if (next < 0) return;
-      activeIdx = next;
-      const panel = ensureComboPanel();
-      panel.querySelectorAll('.combo-opt').forEach((b, i) => b.classList.toggle('active', i === activeIdx));
-      const act = panel.querySelector('.combo-opt.active');
-      if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+      setActive(next);
+      scrollActiveIntoView();
     }
+
+    inst.dismiss = function () {
+      syncInput();
+      if (comboCurrent === inst) closeCombo();
+    };
 
     input.addEventListener('focus', () => {
       syncInput();
@@ -486,6 +536,20 @@
       if (comboCurrent !== inst) { syncInput(); open(''); }
     });
     input.addEventListener('input', () => { open(input.value); });
+    // 鼠标滚轮在输入框上滑动即可上下切换选项（列表打开时），不必去拖滚动条
+    input.addEventListener('wheel', (e) => {
+      if (comboCurrent !== inst || !items.length) return;
+      if (document.activeElement !== input) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (now - wheelAt > 260) wheelAcc = 0;
+      wheelAt = now;
+      wheelAcc += e.deltaY;
+      if (Math.abs(wheelAcc) < 24) return;
+      const dir = wheelAcc > 0 ? 1 : -1;
+      wheelAcc = 0;
+      moveActive(dir);
+    }, { passive: false });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -511,7 +575,8 @@
     });
     input.addEventListener('blur', () => {
       setTimeout(() => {
-        if (comboCurrent === inst) { syncInput(); closeCombo(); }
+        // 鼠标正悬停/拖动列表滚动条时不收起（否则拖滚动条会先触发 blur 把列表关掉）
+        if (comboCurrent === inst && !comboHover) { syncInput(); closeCombo(); }
       }, 150);
     });
     clearBtn.addEventListener('mousedown', (e) => e.preventDefault());
