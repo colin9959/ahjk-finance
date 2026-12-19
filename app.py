@@ -53,6 +53,7 @@ ensure_runtime_db()
 
 # 注册路由
 from routes_analysis import bp as analysis_bp  # noqa: E402
+from routes_attachments import bp as attachments_bp  # noqa: E402
 from routes_auth import bp as auth_bp  # noqa: E402
 from routes_backup import bp as backup_bp  # noqa: E402
 from routes_business import bp as business_bp  # noqa: E402
@@ -67,11 +68,14 @@ app.register_blueprint(analysis_bp)
 app.register_blueprint(business_bp)
 app.register_blueprint(general_bp)
 app.register_blueprint(backup_bp)
+app.register_blueprint(attachments_bp)
+
+APP_VERSION = "1.3.3"
 
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", version=APP_VERSION)
 
 
 @app.get("/favicon.ico")
@@ -81,7 +85,7 @@ def favicon():
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, app="安徽交科", version="1.3.2")
+    return jsonify(ok=True, app="安徽交科", version=APP_VERSION)
 
 
 @app.errorhandler(ValueError)

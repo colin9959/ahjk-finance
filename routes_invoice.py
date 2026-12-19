@@ -18,6 +18,7 @@ from core import (
     xlsx_response,
 )
 from db import db_session, now_str
+from routes_attachments import attachments_by_owner, purge_owner_attachments, remove_files
 from parsers import (
     clean_name,
     clean_text,
@@ -93,6 +94,11 @@ def api_projects():
             f"SELECT * FROM projects{where}",
             params,
         ).fetchall()]
+        # 每个项目附带合同扫描件列表（附件存放于 数据目录/附件/合同）
+        amap = attachments_by_owner(conn, "project", [r["id"] for r in rows])
+    for r in rows:
+        r["attachments"] = amap.get(r["id"], [])
+        r["attachment_count"] = len(r["attachments"])
     return jsonify(ok=True, projects=sort_projects(rows))
 
 
@@ -187,6 +193,7 @@ def api_project_update(pid):
 
 @bp.delete("/api/projects/<int:pid>")
 def api_project_delete(pid):
+    files = []
     with db_session() as conn:
         row = conn.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
         if not row:
@@ -195,7 +202,9 @@ def api_project_delete(pid):
         used = conn.execute("SELECT COUNT(*) FROM invoices_out WHERE project_code=?", (code,)).fetchone()[0]
         if used:
             raise ValueError(f"该项目编码已被 {used} 张销售发票引用，无法删除；可修改项目信息，发票中的历史编码会保留。")
+        files = purge_owner_attachments(conn, "project", [pid])
         conn.execute("DELETE FROM projects WHERE id=?", (pid,))
+    remove_files(files)
     return jsonify(ok=True)
 
 

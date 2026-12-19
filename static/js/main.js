@@ -735,7 +735,7 @@
       const username = (setupForm.querySelector('[name="username"]').value || '').trim();
       const pw = setupForm.querySelector('[name="password"]').value;
       const confirmPw = setupForm.querySelector('[name="confirm"]').value;
-      if (username && username.length < 2) { setLoginErr('setup-err', '管理员账号至少 2 个字符（留空默认「安徽交科」）'); return; }
+      if (username && username.length < 2) { setLoginErr('setup-err', '管理员账号至少 2 个字符（留空使用默认账号）'); return; }
       if (username && /\s/.test(username)) { setLoginErr('setup-err', '管理员账号不能包含空格'); return; }
       if (!pw) { setLoginErr('setup-err', '请设置登录密码'); return; }
       if (pw !== pw.trim()) { setLoginErr('setup-err', '密码首尾不能包含空格'); return; }

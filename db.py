@@ -489,6 +489,23 @@ CREATE TABLE IF NOT EXISTS user_permissions (
     module_key TEXT NOT NULL,
     PRIMARY KEY (user_id, module_key)
 );
+
+-- 通用附件：证书扫描件（数据目录/附件/证书）、项目合同扫描件（数据目录/附件/合同）
+CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT '',
+    owner_type TEXT NOT NULL,
+    owner_id INTEGER NOT NULL,
+    orig_name TEXT NOT NULL DEFAULT '',
+    stored_name TEXT NOT NULL DEFAULT '',
+    rel_path TEXT NOT NULL DEFAULT '',
+    mime TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    uploaded_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_owner ON attachments(owner_type, owner_id);
 """
 
 

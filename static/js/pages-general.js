@@ -729,7 +729,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">综合部</span>证书统计</div>` +
-      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，列表默认<b>折叠只显示第一本证书</b>，点击姓名旁的“N 本”可展开其余证书、再点“收起”折叠。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入“证书统计”栏目时如有 3 个月内到期或已过期证书会弹窗提醒（仓管台账不弹窗）。</div></div>` +
+      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，列表默认<b>折叠只显示第一本证书</b>，点击姓名旁的“N 本”可展开其余证书、再点“收起”折叠。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入“证书统计”栏目时如有 3 个月内到期或已过期证书会弹窗提醒（仓管台账不弹窗）。每本证书可在操作列「扫描件」中上传<b>证书扫描件</b>作为附件（存放于 data/附件/证书，Docker / NAS 为 /data/附件/证书），支持预览、下载。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button>` +
       `<button class="btn soft" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button>` +
@@ -787,7 +787,7 @@
           `<td class="mono nowrap">${r.long_term ? '长期有效' : esc(r.expiry_date) || '—'}</td>` +
           `<td class="nowrap">${certBadge(r)}</td><td class="nowrap small">${certDays(r)}</td>` +
           `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-          `<td class="ops"><button class="btn link" type="button" data-cert-edit="company" data-id="${r.id}">编辑</button><button class="btn link danger" type="button" data-cert-del="company" data-id="${r.id}">删除</button></td>` +
+          `<td class="ops"><button class="btn link" type="button" data-cert-att="company" data-id="${r.id}">扫描件${r.attachment_count ? `(${r.attachment_count})` : ''}</button><button class="btn link" type="button" data-cert-edit="company" data-id="${r.id}">编辑</button><button class="btn link danger" type="button" data-cert-del="company" data-id="${r.id}">删除</button></td>` +
           `</tr>`
         ).join('') + `</tbody></table></div>` + pagerHtml(pgC);
 
@@ -819,7 +819,7 @@
               `<td class="mono nowrap">${r.long_term ? '长期有效' : esc(r.expiry_date) || '—'}</td>` +
               `<td class="nowrap">${certBadge(r)}</td><td class="nowrap small">${certDays(r)}</td>` +
               `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-              `<td class="ops"><button class="btn link" type="button" data-cert-edit="person" data-id="${r.id}">编辑</button><button class="btn link danger" type="button" data-cert-del="person" data-id="${r.id}">删除</button></td>` +
+              `<td class="ops"><button class="btn link" type="button" data-cert-att="person" data-id="${r.id}">扫描件${r.attachment_count ? `(${r.attachment_count})` : ''}</button><button class="btn link" type="button" data-cert-edit="person" data-id="${r.id}">编辑</button><button class="btn link danger" type="button" data-cert-del="person" data-id="${r.id}">删除</button></td>` +
               `</tr>`
             );
           }).join('');
@@ -915,6 +915,17 @@
       container.querySelectorAll(`[data-cert-del="${kind}"]`).forEach((b) => b.addEventListener('click', () => {
         const rec = (kind === 'company' ? company : persons).find((x) => x.id === Number(b.dataset.id));
         if (rec) certDeleteOne(container, kind, rec, sel);
+      }));
+      container.querySelectorAll(`[data-cert-att="${kind}"]`).forEach((b) => b.addEventListener('click', () => {
+        const rec = (kind === 'company' ? company : persons).find((x) => x.id === Number(b.dataset.id));
+        if (!rec) return;
+        App.openAttachmentsModal({
+          ownerType: kind === 'company' ? 'cert_company' : 'cert_person',
+          ownerId: rec.id,
+          title: `证书扫描件 · ${certLabel(kind)}`,
+          subtitle: certDesc(kind, rec),
+          onChange: () => { if (container.isConnected) loadCerts(container); },
+        });
       }));
     });
   }

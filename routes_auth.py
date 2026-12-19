@@ -118,6 +118,28 @@ def _norm_permissions(raw):
     return [k for k in MODULE_KEYS if k in got]
 
 
+def _attachment_module(conn):
+    """附件接口归属的权限模块：证书扫描件→certificates，项目合同→projects。"""
+    if request.path.rstrip("/") == "/api/attachments":
+        if request.method == "GET":
+            ot = (request.args.get("owner_type") or "").strip()
+        else:
+            ot = (request.form.get("owner_type") or "").strip()
+    else:
+        parts = request.path.strip("/").split("/")
+        try:
+            aid = int(parts[2])
+        except (IndexError, ValueError):
+            return None
+        row = conn.execute("SELECT owner_type FROM attachments WHERE id=?", (aid,)).fetchone()
+        ot = row["owner_type"] if row else ""
+    if ot in ("cert_company", "cert_person"):
+        return "certificates"
+    if ot == "project":
+        return "projects"
+    return None
+
+
 def _permission_for(path, method):
     """按接口路径判断所需权限：('any'|'admin'|'perm', module_key)。"""
     if path.startswith("/api/auth/users"):
@@ -172,6 +194,14 @@ def _auth_guard():
         row = current_user_row(conn)
         if not row:
             return jsonify(ok=False, error="请先登录后再操作", need_login=True), 401
+        if path == "/api/attachments" or path.startswith("/api/attachments/"):
+            # 附件（证书扫描件 / 项目合同）按归属记录对应的模块校验权限
+            if row["role"] != "admin":
+                key = _attachment_module(conn)
+                if key and key not in _user_permissions(conn, row):
+                    name = MODULE_NAMES.get(key, key)
+                    return jsonify(ok=False, error=f"当前账号没有访问「{name}」模块的权限，请联系管理员开通", need_permission=True), 403
+            return None
         kind, key = _permission_for(path, request.method)
         if kind == "admin":
             if row["role"] != "admin":

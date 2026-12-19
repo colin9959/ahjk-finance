@@ -17,6 +17,7 @@ from core import (
 from db import db_session, now_str
 from exports import multi_table_workbook, table_workbook
 from parsers import clean_text, normalize_name, parse_date, read_tabular, to_float
+from routes_attachments import attachments_by_owner, purge_owner_attachments, remove_files
 from routes_auth import (
     MODULE_KEYS,
     PERMISSION_MODULES,
@@ -939,6 +940,15 @@ def _cert_all(conn, cid, today=None):
         "SELECT * FROM cert_company WHERE company_id=? ORDER BY id", (cid,)).fetchall()]
     person_rows = [dict(r) for r in conn.execute(
         "SELECT * FROM cert_person WHERE company_id=? ORDER BY id", (cid,)).fetchall()]
+    # 每个证书附带其扫描件列表（附件存放于 数据目录/附件/证书）
+    cmap = attachments_by_owner(conn, "cert_company", [r["id"] for r in company_rows])
+    pmap = attachments_by_owner(conn, "cert_person", [r["id"] for r in person_rows])
+    for r in company_rows:
+        r["attachments"] = cmap.get(r["id"], [])
+        r["attachment_count"] = len(r["attachments"])
+    for r in person_rows:
+        r["attachments"] = pmap.get(r["id"], [])
+        r["attachment_count"] = len(r["attachments"])
     items = []
     for r in company_rows:
         st = _cert_status(r.get("expiry_date") or "", r.get("long_term"), today)
@@ -1066,10 +1076,13 @@ def api_cert_company_update(rid):
 
 @bp.delete("/api/certificates/company/<int:rid>")
 def api_cert_company_delete(rid):
+    files = []
     with db_session() as conn:
         if not conn.execute("SELECT id FROM cert_company WHERE id=?", (rid,)).fetchone():
             raise ValueError("证书不存在或已删除")
+        files = purge_owner_attachments(conn, "cert_company", [rid])
         conn.execute("DELETE FROM cert_company WHERE id=?", (rid,))
+    remove_files(files)
     return jsonify(ok=True)
 
 
@@ -1077,8 +1090,11 @@ def api_cert_company_delete(rid):
 def api_cert_company_batch_delete():
     data = body()
     ids = _ids_from(data)
+    files = []
     with db_session() as conn:
+        files = purge_owner_attachments(conn, "cert_company", ids)
         deleted = _batch_delete(conn, "cert_company", ids)
+    remove_files(files)
     return jsonify(ok=True, deleted=deleted)
 
 
@@ -1164,10 +1180,13 @@ def api_cert_person_update(rid):
 
 @bp.delete("/api/certificates/person/<int:rid>")
 def api_cert_person_delete(rid):
+    files = []
     with db_session() as conn:
         if not conn.execute("SELECT id FROM cert_person WHERE id=?", (rid,)).fetchone():
             raise ValueError("证书不存在或已删除")
+        files = purge_owner_attachments(conn, "cert_person", [rid])
         conn.execute("DELETE FROM cert_person WHERE id=?", (rid,))
+    remove_files(files)
     return jsonify(ok=True)
 
 
@@ -1175,8 +1194,11 @@ def api_cert_person_delete(rid):
 def api_cert_person_batch_delete():
     data = body()
     ids = _ids_from(data)
+    files = []
     with db_session() as conn:
+        files = purge_owner_attachments(conn, "cert_person", ids)
         deleted = _batch_delete(conn, "cert_person", ids)
+    remove_files(files)
     return jsonify(ok=True, deleted=deleted)
 
 

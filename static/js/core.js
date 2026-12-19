@@ -1061,6 +1061,209 @@
   }
   App.dropZoneHtml = dropZoneHtml;
 
+  // ------------------------------------------------ 通用附件（证书扫描件 / 项目合同）
+  const ATT_ACCEPT = '.jpg,.jpeg,.png,.webp,.bmp,.gif,.tif,.tiff,.pdf';
+
+  function attLimitText(d) {
+    const exts = (d && d.allowed_ext && d.allowed_ext.length ? d.allowed_ext : ['jpg', 'png', 'pdf'])
+      .map((x) => String(x).toUpperCase()).join(' / ');
+    const mb = (d && d.max_file_mb) || 30;
+    const max = (d && d.max_per_owner) || 20;
+    return `支持 ${exts}，单个文件 ≤ ${mb}MB，每条记录最多 ${max} 个；可点击选择或直接拖拽文件到列表区域`;
+  }
+
+  /**
+   * 附件（扫描件）弹窗：列表、上传、预览、下载、删除。
+   * opts: { ownerType: 'cert_company'|'cert_person'|'project', ownerId, title, subtitle, onChange(items) }
+   */
+  App.openAttachmentsModal = function (opts) {
+    opts = opts || {};
+    const ownerType = opts.ownerType;
+    const ownerId = Number(opts.ownerId || 0);
+    const st = { items: [], meta: {} };
+
+    const m = openModal({
+      title: opts.title || '扫描件附件',
+      size: 'lg',
+      html:
+        `<div class="att-wrap">` +
+        (opts.subtitle ? `<div class="att-sub">${esc(opts.subtitle)}</div>` : '') +
+        `<div class="att-bar">` +
+          `<button class="btn primary sm" type="button" data-att-pick><span data-ico="upload"></span>上传扫描件</button>` +
+          `<input type="file" data-att-input multiple accept="${ATT_ACCEPT}" hidden>` +
+          `<span class="att-hint" data-att-hint></span>` +
+        `</div>` +
+        `<div class="att-loc" data-att-loc></div>` +
+        `<div class="att-list" data-att-list></div>` +
+        `</div>`,
+      foot: `<button class="btn soft" type="button" data-close>关闭</button>`,
+      onClose: () => { if (typeof opts.onChange === 'function') opts.onChange(st.items.slice()); },
+    });
+
+    const card = m.el;
+    const listEl = card.querySelector('[data-att-list]');
+    const hintEl = card.querySelector('[data-att-hint]');
+    const locEl = card.querySelector('[data-att-loc]');
+    const input = card.querySelector('[data-att-input]');
+    const pickBtn = card.querySelector('[data-att-pick]');
+
+    function renderList() {
+      if (!st.items.length) {
+        listEl.innerHTML =
+          `<div class="att-empty">${ico('file')}<div><b>还没有上传扫描件</b><br>` +
+          `<span>点击上方「上传扫描件」，或把文件拖到这里</span></div></div>`;
+        return;
+      }
+      listEl.innerHTML = st.items.map((a) => {
+        const thumb = a.is_image
+          ? `<span class="att-thumb"><img src="${esc(a.view_url)}" alt="" loading="lazy"></span>`
+          : `<span class="att-thumb pdf">${ico('file')}</span>`;
+        return (
+          `<div class="att-row" data-id="${a.id}">` +
+          thumb +
+          `<div class="att-info">` +
+            `<div class="att-name" title="${esc(a.name)}">${esc(a.name)}</div>` +
+            `<div class="att-meta">${esc(a.size_label || '')}${a.uploaded_by ? ' · ' + esc(a.uploaded_by) : ''}${a.created_at ? ' · ' + esc(a.created_at) : ''}</div>` +
+          `</div>` +
+          `<div class="att-ops">` +
+            `<button class="btn soft sm" type="button" data-att-view="${a.id}"><span data-ico="eye"></span>预览</button>` +
+            `<button class="btn soft sm" type="button" data-att-dl="${a.id}"><span data-ico="download"></span>下载</button>` +
+            `<button class="btn soft sm danger" type="button" data-att-del="${a.id}"><span data-ico="trash"></span>删除</button>` +
+          `</div>` +
+          `</div>`
+        );
+      }).join('');
+      renderIcons(listEl);
+    }
+
+    async function load() {
+      listEl.innerHTML = loadingHtml('正在加载扫描件…');
+      try {
+        const d = await api('/api/attachments' + qs({ owner_type: ownerType, owner_id: ownerId }));
+        st.items = d.attachments || [];
+        st.meta = d || {};
+        hintEl.textContent = attLimitText(d);
+        locEl.innerHTML = d.folder ? `存放位置：<b>data/${esc(d.folder)}</b>（Docker / NAS 为 <b>/data/${esc(d.folder)}</b>，随 data 目录一起备份）` : '';
+        renderList();
+      } catch (e) {
+        listEl.innerHTML = `<div class="att-empty err">${ico('alert')}<div>${esc((e && e.message) || '加载失败')}</div></div>`;
+      }
+    }
+
+    async function upload(files) {
+      const arr = Array.from(files || []);
+      if (!arr.length) return;
+      const maxMb = Number(st.meta.max_file_mb || 30);
+      const bad = arr.find((f) => !f.size);
+      if (bad) { toast(`文件「${bad.name}」内容为空（0 字节），请确认扫描件已完整保存后重新选择`, 'warn'); input.value = ''; return; }
+      const tooBig = arr.find((f) => f.size > maxMb * 1024 * 1024);
+      if (tooBig) { toast(`文件「${tooBig.name}」超过 ${maxMb}MB，请压缩后再上传`, 'warn'); input.value = ''; return; }
+      const fd = new FormData();
+      fd.append('owner_type', ownerType);
+      fd.append('owner_id', String(ownerId));
+      arr.forEach((f) => fd.append('files', f, f.name));
+      const prev = pickBtn.innerHTML;
+      pickBtn.disabled = true;
+      pickBtn.innerHTML = `<span class="spinner sm"></span>上传中…`;
+      try {
+        const d = await api('/api/attachments', { method: 'POST', form: fd });
+        toast(`已上传 ${d.count || arr.length} 个扫描件`, 'ok');
+        await load();
+        if (typeof opts.onChange === 'function') opts.onChange(st.items.slice());
+      } catch (e) {
+        toast((e && e.message) || '上传失败', 'err');
+      } finally {
+        pickBtn.disabled = false;
+        pickBtn.innerHTML = prev;
+        renderIcons(pickBtn);
+        input.value = '';
+      }
+    }
+
+    async function download(a) {
+      try {
+        let res;
+        try { res = await fetch(a.download_url); } catch (e) { throw new Error('无法连接到本地服务，请确认程序仍在运行'); }
+        if (!res.ok) {
+          let msg = '下载失败（' + res.status + '）';
+          try { const d = await res.json(); msg = d.error || msg; } catch (e) { /* ignore */ }
+          throw new Error(msg);
+        }
+        const blob = await res.blob();
+        const href = URL.createObjectURL(blob);
+        const el = document.createElement('a');
+        el.href = href;
+        el.download = a.name || '附件';
+        document.body.appendChild(el);
+        el.click();
+        setTimeout(() => { URL.revokeObjectURL(href); el.remove(); }, 1000);
+        toast('已下载：' + (a.name || '附件'), 'ok');
+      } catch (e) {
+        toast((e && e.message) || '下载失败', 'err');
+      }
+    }
+
+    function preview(a) {
+      const title = `预览 · ${esc(a.name)}`;
+      const foot =
+        `<a class="btn soft" href="${esc(a.view_url)}" target="_blank" rel="noopener">新窗口打开</a>` +
+        `<button class="btn soft" type="button" data-att-pv-dl>下载</button>` +
+        `<button class="btn primary" type="button" data-close>关闭</button>`;
+      const html = a.is_pdf
+        ? `<div class="att-preview pdf"><iframe src="${esc(a.view_url)}" title="${esc(a.name)}"></iframe></div>`
+        : `<div class="att-preview img"><img src="${esc(a.view_url)}" alt="${esc(a.name)}"></div>`;
+      openModal({
+        title,
+        size: 'xl',
+        html,
+        foot,
+        onMount: (pcard) => {
+          const dl = pcard.querySelector('[data-att-pv-dl]');
+          if (dl) dl.addEventListener('click', () => download(a));
+        },
+      });
+    }
+
+    function remove(a) {
+      confirmDialog({
+        title: '删除扫描件',
+        text: `确定删除「${esc(a.name)}」吗？<br>附件文件会一并从磁盘删除，<b>不可恢复</b>。`,
+        okText: '删除',
+        onOk: async () => {
+          await api('/api/attachments/' + a.id, { method: 'DELETE' });
+          toast('已删除扫描件', 'ok');
+          await load();
+          if (typeof opts.onChange === 'function') opts.onChange(st.items.slice());
+        },
+      });
+    }
+
+    pickBtn.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => { if (input.files && input.files.length) upload(input.files); });
+
+    ['dragenter', 'dragover'].forEach((ev) => listEl.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); listEl.classList.add('drag'); }));
+    ['dragleave', 'drop'].forEach((ev) => listEl.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); listEl.classList.remove('drag'); }));
+    listEl.addEventListener('drop', (e) => {
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      if (files.length) upload(files);
+    });
+
+    listEl.addEventListener('click', (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('button') : null;
+      if (!t) return;
+      const id = Number(t.dataset.attView || t.dataset.attDl || t.dataset.attDel || 0);
+      const a = st.items.find((x) => x.id === id);
+      if (!a) return;
+      if (t.dataset.attView) preview(a);
+      else if (t.dataset.attDl) download(a);
+      else if (t.dataset.attDel) remove(a);
+    });
+
+    load();
+    return m;
+  };
+
+
   // 刷新 bootstrap 数据
   App.reloadBootstrap = async function (companyId) {
     const cid = companyId || App.state.companyId;

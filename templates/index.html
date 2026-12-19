@@ -3,21 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>安徽交科 · 企业自用办公系统</title>
+  <title>安徽交科智能科技有限公司 · OA办公系统</title>
   <link rel="icon" href="{{ url_for('static', filename='img/logo.png') }}" type="image/png">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
 <body>
   <div id="login-root" class="login-root" hidden>
+    <div class="login-hero">
+      <img class="login-hero-logo" src="{{ url_for('static', filename='img/logo.png') }}" alt="安徽交科智能科技有限公司">
+      <div class="login-hero-title"><span class="login-hero-cn">安徽交科智能科技有限公司</span><span class="login-hero-oa">OA办公系统</span></div>
+    </div>
     <div class="login-card">
-      <div class="login-brand">
-        <img class="login-logo" src="{{ url_for('static', filename='img/logo.png') }}" alt="安徽交科">
-        <div class="login-title">安徽交科</div>
-        <div class="login-sub">企业自用办公系统</div>
-      </div>
+      <div class="login-card-title">登录</div>
       <form id="setup-form" class="login-form" autocomplete="off" hidden>
         <div class="login-hint"><span data-ico="lock"></span>初次使用 · 请设置管理员账号与登录密码</div>
-        <div class="field"><label>管理员账号</label><input class="input" name="username" value="" placeholder="留空默认「安徽交科」，可自定义" maxlength="32" autocomplete="username"></div>
+        <div class="field"><label>管理员账号</label><input class="input" name="username" value="" placeholder="留空使用默认管理员账号，可自定义" maxlength="32" autocomplete="username"></div>
         <div class="field"><label class="req">设置登录密码</label><input class="input" type="password" name="password" placeholder="至少 6 位，请自行牢记" maxlength="64" autocomplete="new-password"></div>
         <div class="field"><label class="req">确认密码</label><input class="input" type="password" name="confirm" placeholder="再输入一次密码" maxlength="64" autocomplete="new-password"></div>
         <div class="login-err" id="setup-err"></div>
@@ -29,6 +29,7 @@
         <div class="login-err" id="login-err"></div>
         <button class="btn primary login-btn" type="submit" id="login-btn">登 录</button>
       </form>
+      <div class="login-version">v{{ version }}</div>
     </div>
   </div>
 
@@ -78,7 +79,7 @@
       </nav>
       <div class="sidebar-foot">
         <div class="local-badge"><span class="dot"></span>多用户 · 自动保存</div>
-        <div class="sidebar-version">安徽交科 v1.3.2</div>
+        <div class="sidebar-version">安徽交科 v{{ version }}</div>
       </div>
     </aside>
 

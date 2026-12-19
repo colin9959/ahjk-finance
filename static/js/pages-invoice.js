@@ -58,7 +58,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">03</span>项目编码库</div>` +
-      `<div class="page-desc">按项目编码表直接导入。项目编码用于销售发票的工程编号、报销登记以及回款统计；<b>同一账户下的所有公司共用同一份项目编码库</b>，任一公司新增、导入或修改后，其他公司立即可见可用；在销售发票中勾选项目编码后会自动带出工程名称。项目编码表按 <b>AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数</b>顺序排列；各模块选择项目编码的下拉框均可输入编码或名称模糊搜索。</div></div>` +
+      `<div class="page-desc">按项目编码表直接导入。项目编码用于销售发票的工程编号、报销登记以及回款统计；<b>同一账户下的所有公司共用同一份项目编码库</b>，任一公司新增、导入或修改后，其他公司立即可见可用；在销售发票中勾选项目编码后会自动带出工程名称。项目编码表按 <b>AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数</b>顺序排列；各模块选择项目编码的下拉框均可输入编码或名称模糊搜索。每个项目可在操作列「合同」中上传<b>合同扫描件</b>（存放于 data/附件/合同，Docker / NAS 为 /data/附件/合同），支持预览、下载。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn" type="button" data-act="import">${ico('upload')}导入项目编码表</button>` +
       `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增项目</button>` +
@@ -115,7 +115,7 @@
           `<td class="center nowrap">${esc(p.invoice_tax_rate) || '<span class="num-zero">—</span>'}</td>` +
           `<td class="nowrap small">${esc(p.manager) || '<span class="num-zero">—</span>'}</td>` +
           `<td class="nowrap small mono">${esc(p.archive_no) || '<span class="num-zero">—</span>'}</td>` +
-          `<td class="ops"><button class="btn link" type="button" data-edit="${p.id}">编辑</button><button class="btn link danger" type="button" data-del="${p.id}">删除</button></td>` +
+          `<td class="ops"><button class="btn link" type="button" data-contract="${p.id}">合同${p.attachment_count ? `(${p.attachment_count})` : ''}</button><button class="btn link" type="button" data-edit="${p.id}">编辑</button><button class="btn link danger" type="button" data-del="${p.id}">删除</button></td>` +
           `</tr>`
         ).join('') +
         `</tbody></table></div>` + App.pagerHtml(pg);
@@ -133,6 +133,17 @@
       const p = list.find((x) => x.id === Number(b.dataset.edit));
       if (p) projectModal(container, p);
     }));
+    host.querySelectorAll('[data-contract]').forEach((b) => b.addEventListener('click', () => {
+      const p = list.find((x) => x.id === Number(b.dataset.contract));
+      if (!p) return;
+      App.openAttachmentsModal({
+        ownerType: 'project',
+        ownerId: p.id,
+        title: '合同扫描件 · 项目编码库',
+        subtitle: `${p.code || ''}${p.name ? ' · ' + p.name : ''}`,
+        onChange: () => { if (container.isConnected) loadProjects(container, false); },
+      });
+    }));
     host.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
       const p = list.find((x) => x.id === Number(b.dataset.del));
       if (!p) return;
@@ -140,7 +151,8 @@
         title: '删除项目编码',
         danger: true,
         okText: '确认删除',
-        text: `确定删除项目「${esc(p.code)} ${esc(p.name)}」吗？<br>若该项目已被销售发票引用，将无法删除；已有报销记录引用的编码不会被自动清除。`,
+        text: `确定删除项目「${esc(p.code)} ${esc(p.name)}」吗？<br>若该项目已被销售发票引用，将无法删除；已有报销记录引用的编码不会被自动清除。` +
+          (p.attachment_count ? `<br><b>该项目已上传 ${p.attachment_count} 个合同扫描件，将一并删除。</b>` : ''),
         onOk: async () => {
           await api('/api/projects/' + p.id, { method: 'DELETE' });
           toast('项目已删除', 'ok');
