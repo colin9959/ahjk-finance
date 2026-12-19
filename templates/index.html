@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>安徽交科 · 企业自用流水查询</title>
+  <title>安徽交科 · 企业自用办公系统</title>
   <link rel="icon" href="{{ url_for('static', filename='img/logo.png') }}" type="image/png">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
@@ -13,23 +13,23 @@
       <div class="login-brand">
         <img class="login-logo" src="{{ url_for('static', filename='img/logo.png') }}" alt="安徽交科">
         <div class="login-title">安徽交科</div>
-        <div class="login-sub">企业自用流水查询系统</div>
+        <div class="login-sub">企业自用办公系统</div>
       </div>
       <form id="setup-form" class="login-form" autocomplete="off" hidden>
-        <div class="login-hint"><span data-ico="lock"></span>初次使用 · 请为管理员账号设置登录密码</div>
-        <div class="field"><label>管理员账号</label><input class="input" name="username" value="安徽交科" readonly></div>
+        <div class="login-hint"><span data-ico="lock"></span>初次使用 · 请设置管理员账号与登录密码</div>
+        <div class="field"><label>管理员账号</label><input class="input" name="username" value="" placeholder="留空默认「安徽交科」，可自定义" maxlength="32" autocomplete="username"></div>
         <div class="field"><label class="req">设置登录密码</label><input class="input" type="password" name="password" placeholder="至少 6 位，请自行牢记" maxlength="64" autocomplete="new-password"></div>
         <div class="field"><label class="req">确认密码</label><input class="input" type="password" name="confirm" placeholder="再输入一次密码" maxlength="64" autocomplete="new-password"></div>
         <div class="login-err" id="setup-err"></div>
-        <button class="btn primary login-btn" type="submit" id="setup-btn">设置密码并进入系统</button>
+        <button class="btn primary login-btn" type="submit" id="setup-btn">设置并进入系统</button>
       </form>
       <form id="login-form" class="login-form" autocomplete="off" hidden>
-        <div class="field"><label>用户名</label><input class="input" name="username" value="安徽交科" placeholder="请输入用户名" maxlength="64" autocomplete="username"></div>
+        <div class="field"><label>用户名</label><input class="input" name="username" value="" placeholder="请输入用户名" maxlength="64" autocomplete="username"></div>
         <div class="field"><label>密码</label><input class="input" type="password" name="password" placeholder="请输入密码" maxlength="64" autocomplete="current-password"></div>
         <div class="login-err" id="login-err"></div>
         <button class="btn primary login-btn" type="submit" id="login-btn">登 录</button>
       </form>
-      <div class="login-foot">本地运行 · 数据仅保存在本机 data/finance.db</div>
+      <div class="login-foot">多用户权限 · 数据保存在 data/finance.db</div>
     </div>
   </div>
 
@@ -39,36 +39,47 @@
         <div class="brand-mark" aria-hidden="true"><img src="{{ url_for('static', filename='img/logo.png') }}" alt="安徽交科"></div>
         <div class="brand-text">
           <div class="brand-name">安徽交科</div>
-          <div class="brand-sub">企业自用流水台账</div>
+          <div class="brand-sub">企业自用办公系统</div>
         </div>
       </div>
 
-      <div class="nav-group-label">日常账务</div>
-      <nav class="nav" id="nav-main">
-        <a class="nav-item" data-page="ledger" href="#/ledger"><span class="nav-num">01</span><span class="nav-ico" data-ico="ledger"></span><span class="nav-label">流水表</span></a>
-        <a class="nav-item" data-page="reimburse" href="#/reimburse"><span class="nav-num">02</span><span class="nav-ico" data-ico="wallet"></span><span class="nav-label">报销登记</span></a>
+      <nav class="nav" data-nav-group="home">
+        <a class="nav-item" data-page="home" data-perm="any" href="#/home"><span class="nav-num">00</span><span class="nav-ico" data-ico="home"></span><span class="nav-label">首页概览</span></a>
       </nav>
-      <div class="nav-group-label">项目与发票</div>
-      <nav class="nav">
-        <a class="nav-item" data-page="projects" href="#/projects"><span class="nav-num">03</span><span class="nav-ico" data-ico="folder"></span><span class="nav-label">项目编码库</span></a>
-        <a class="nav-item" data-page="invoices" href="#/invoices"><span class="nav-num">04</span><span class="nav-ico" data-ico="receipt"></span><span class="nav-label">发票查询统计</span></a>
-        <a class="nav-item" data-page="parties" href="#/parties"><span class="nav-num">05</span><span class="nav-ico" data-ico="building"></span><span class="nav-label">供应商库</span></a>
+
+      <div class="nav-group-label" data-nav-group="finance">财务部</div>
+      <nav class="nav" data-nav-group="finance">
+        <a class="nav-item" data-page="ledger" data-perm="ledger" href="#/ledger"><span class="nav-num">01</span><span class="nav-ico" data-ico="ledger"></span><span class="nav-label">流水表</span></a>
+        <a class="nav-item" data-page="reimburse" data-perm="reimburse" href="#/reimburse"><span class="nav-num">02</span><span class="nav-ico" data-ico="wallet"></span><span class="nav-label">报销登记</span></a>
+        <a class="nav-item" data-page="projects" data-perm="projects" href="#/projects"><span class="nav-num">03</span><span class="nav-ico" data-ico="folder"></span><span class="nav-label">项目编码库</span></a>
+        <a class="nav-item" data-page="invoices" data-perm="invoices" href="#/invoices"><span class="nav-num">04</span><span class="nav-ico" data-ico="receipt"></span><span class="nav-label">发票查询统计</span></a>
+        <a class="nav-item" data-page="parties" data-perm="parties" href="#/parties"><span class="nav-num">05</span><span class="nav-ico" data-ico="building"></span><span class="nav-label">供应商库</span></a>
+        <a class="nav-item" data-page="collections" data-perm="collections" href="#/collections"><span class="nav-num">06</span><span class="nav-ico" data-ico="coins"></span><span class="nav-label">项目回款统计</span></a>
+        <a class="nav-item" data-page="guarantee" data-perm="guarantee" href="#/guarantee"><span class="nav-num">07</span><span class="nav-ico" data-ico="shield"></span><span class="nav-label">保证金查询</span></a>
+        <a class="nav-item" data-page="summary" data-perm="summary" href="#/summary"><span class="nav-num">08</span><span class="nav-ico" data-ico="chart"></span><span class="nav-label">汇总查询统计</span></a>
       </nav>
-      <div class="nav-group-label">统计与分析</div>
-      <nav class="nav">
-        <a class="nav-item" data-page="collections" href="#/collections"><span class="nav-num">06</span><span class="nav-ico" data-ico="coins"></span><span class="nav-label">项目回款统计</span></a>
-        <a class="nav-item" data-page="guarantee" href="#/guarantee"><span class="nav-num">07</span><span class="nav-ico" data-ico="shield"></span><span class="nav-label">保证金查询</span></a>
-        <a class="nav-item" data-page="summary" href="#/summary"><span class="nav-num">08</span><span class="nav-ico" data-ico="chart"></span><span class="nav-label">汇总查询统计</span></a>
+
+      <div class="nav-group-label" data-nav-group="business">业务部</div>
+      <nav class="nav" data-nav-group="business">
+        <a class="nav-item" data-page="biz_settlement" data-perm="biz_settlement" href="#/biz_settlement"><span class="nav-num">09</span><span class="nav-ico" data-ico="coins"></span><span class="nav-label">合作项目结算</span></a>
+      </nav>
+
+      <div class="nav-group-label" data-nav-group="general">综合部</div>
+      <nav class="nav" data-nav-group="general">
+        <a class="nav-item" data-page="warehouse" data-perm="warehouse" href="#/warehouse"><span class="nav-num">10</span><span class="nav-ico" data-ico="layers"></span><span class="nav-label">仓管台账</span></a>
+        <a class="nav-item" data-page="certificates" data-perm="certificates" href="#/certificates"><span class="nav-num">11</span><span class="nav-ico" data-ico="shield"></span><span class="nav-label">证书统计</span></a>
       </nav>
 
       <div class="sidebar-spacer"></div>
 
-      <nav class="nav nav-bottom">
-        <a class="nav-item" data-page="types" href="#/types"><span class="nav-ico" data-ico="sliders"></span><span class="nav-label">费用类型管理</span></a>
+      <div class="nav-group-label" data-nav-group="admin">系统管理</div>
+      <nav class="nav nav-bottom" data-nav-group="admin">
+        <a class="nav-item" data-page="types" data-perm="admin" href="#/types"><span class="nav-ico" data-ico="sliders"></span><span class="nav-label">费用类型管理</span></a>
+        <a class="nav-item" data-page="users" data-perm="admin" href="#/users"><span class="nav-ico" data-ico="user"></span><span class="nav-label">用户设置</span></a>
       </nav>
       <div class="sidebar-foot">
-        <div class="local-badge"><span class="dot"></span>本地存储 · 自动保存</div>
-        <div class="sidebar-version">安徽交科 v1.2.8</div>
+        <div class="local-badge"><span class="dot"></span>多用户 · 自动保存</div>
+        <div class="sidebar-version">安徽交科 v1.3.0</div>
       </div>
     </aside>
 
@@ -77,7 +88,7 @@
         <div class="topbar-title">
           <span class="crumb">工作台</span>
           <span class="crumb-sep">/</span>
-          <span id="topbar-page" class="crumb-current">流水表</span>
+          <span id="topbar-page" class="crumb-current">首页概览</span>
         </div>
         <div class="topbar-right">
           <div class="company-switch">
@@ -95,6 +106,7 @@
             </button>
             <div class="user-pop" id="user-pop" hidden>
               <div class="user-pop-head"><b id="user-pop-name">安徽交科</b><span id="user-pop-role">管理员</span></div>
+              <button type="button" class="user-pop-item" id="btn-users"><span data-ico="user"></span>用户设置</button>
               <button type="button" class="user-pop-item" id="btn-backup"><span data-ico="cloud"></span>自动备份</button>
               <button type="button" class="user-pop-item" id="btn-change-pw"><span data-ico="lock"></span>修改密码</button>
               <button type="button" class="user-pop-item danger" id="btn-logout"><span data-ico="logout"></span>退出登录</button>
@@ -112,9 +124,12 @@
   <div id="toast-root" class="toast-root"></div>
 
   <script src="{{ url_for('static', filename='js/core.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/pages-home.js') }}"></script>
   <script src="{{ url_for('static', filename='js/pages-ledger.js') }}"></script>
   <script src="{{ url_for('static', filename='js/pages-invoice.js') }}"></script>
   <script src="{{ url_for('static', filename='js/pages-analysis.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/pages-business.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/pages-general.js') }}"></script>
   <script src="{{ url_for('static', filename='js/main.js') }}"></script>
 </body>
 </html>

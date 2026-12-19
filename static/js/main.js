@@ -1,22 +1,29 @@
 /* 入口：路由、公司切换、帮助、费用类型管理 */
 (function () {
   'use strict';
-  const { api, esc, fmtNum, toast, ico, openModal, confirm, formModal, loadingHtml, fieldVal } = App;
+  const { api, esc, fmtNum, toast, ico, qs, openModal, confirm, formModal, loadingHtml, fieldVal } = App;
 
   const PAGE_META = {
-    ledger: { title: '流水表', render: (c) => App.Pages.ledger.render(c) },
-    reimburse: { title: '报销登记', render: (c) => App.Pages.reimburse.render(c) },
-    projects: { title: '项目编码库', render: (c) => App.Pages.projects.render(c) },
-    invoices: { title: '发票查询统计', render: (c) => App.Pages.invoices.render(c) },
-    parties: { title: '供应商库', render: (c) => App.Pages.parties.render(c) },
-    collections: { title: '项目回款统计', render: (c) => App.Pages.collections.render(c) },
-    guarantee: { title: '保证金查询', render: (c) => App.Pages.guarantee.render(c) },
-    summary: { title: '汇总查询统计', render: (c) => App.Pages.summary.render(c) },
-    types: { title: '费用类型管理', render: (c) => renderTypes(c) },
+    home: { title: '首页概览', perm: 'any', render: (c) => App.Pages.home.render(c) },
+    ledger: { title: '流水表', perm: 'ledger', render: (c) => App.Pages.ledger.render(c) },
+    reimburse: { title: '报销登记', perm: 'reimburse', render: (c) => App.Pages.reimburse.render(c) },
+    projects: { title: '项目编码库', perm: 'projects', render: (c) => App.Pages.projects.render(c) },
+    invoices: { title: '发票查询统计', perm: 'invoices', render: (c) => App.Pages.invoices.render(c) },
+    parties: { title: '供应商库', perm: 'parties', render: (c) => App.Pages.parties.render(c) },
+    collections: { title: '项目回款统计', perm: 'collections', render: (c) => App.Pages.collections.render(c) },
+    guarantee: { title: '保证金查询', perm: 'guarantee', render: (c) => App.Pages.guarantee.render(c) },
+    summary: { title: '汇总查询统计', perm: 'summary', render: (c) => App.Pages.summary.render(c) },
+    biz_settlement: { title: '合作项目结算', perm: 'biz_settlement', render: (c) => App.Pages.bizSettlement.render(c) },
+    warehouse: { title: '仓管台账', perm: 'warehouse', render: (c) => App.Pages.warehouse.render(c) },
+    certificates: { title: '证书统计', perm: 'certificates', render: (c) => App.Pages.certificates.render(c) },
+    users: { title: '用户设置', perm: 'admin', render: (c) => App.Pages.users.render(c) },
+    types: { title: '费用类型管理', perm: 'admin', render: (c) => renderTypes(c) },
   };
-  const PAGE_ORDER = ['ledger', 'reimburse', 'projects', 'invoices', 'parties', 'collections', 'guarantee', 'summary', 'types'];
+  const PAGE_ORDER = ['home', 'ledger', 'reimburse', 'projects', 'invoices', 'parties', 'collections', 'guarantee', 'summary',
+    'biz_settlement', 'warehouse', 'certificates', 'users', 'types'];
 
   let currentPage = '';
+  let certAlertShowing = false;
 
   function renderCompanySelect() {
     const sel = document.getElementById('company-select');
@@ -26,12 +33,87 @@
 
   function parseHash() {
     const h = (location.hash || '').replace(/^#\/?/, '').split('?')[0].trim();
-    return PAGE_META[h] ? h : 'ledger';
+    if (!h) return 'home';
+    return PAGE_META[h] ? h : 'home';
+  }
+
+  function firstAllowedPage() {
+    for (let i = 0; i < PAGE_ORDER.length; i++) {
+      const k = PAGE_ORDER[i];
+      if (PAGE_META[k] && App.can(PAGE_META[k].perm)) return k;
+    }
+    return 'home';
+  }
+
+  function certStateBadge(state) {
+    const map = {
+      expired: ['red', '已过期'], urgent: ['gold', '临期（3个月内）'], warn: ['blue', '预警（6个月内）'],
+      long: ['neutral', '长期有效'], ok: ['green', '正常'],
+    };
+    const p = map[state] || ['neutral', state || '—'];
+    return `<span class="badge ${p[0]}">${p[1]}</span>`;
+  }
+  App.certStateBadge = certStateBadge;
+
+  // 进入综合部栏目（仓管台账 / 证书统计）时，如存在 3 个月内到期或已过期证书则弹窗提醒
+  function maybeCertAlert(page) {
+    if (page !== 'warehouse' && page !== 'certificates') return;
+    if (!App.can('certificates')) return;
+    if (certAlertShowing) return;
+    const cid = App.state.companyId;
+    setTimeout(async () => {
+      if (certAlertShowing) return;
+      let res;
+      try {
+        res = await api('/api/certificates/alerts' + qs({ company_id: cid }));
+      } catch (e) {
+        return;
+      }
+      const urgent = (res && res.urgent_items) || [];
+      if (!urgent.length || certAlertShowing) return;
+      certAlertShowing = true;
+      const items = urgent.slice(0, 30);
+      const warnCount = (res.summary && res.summary.warn_count) || 0;
+      const rows = items.map((x) => {
+        const days = x.days_left;
+        const tail = days == null ? '' : (days < 0 ? `已过期 ${Math.abs(days)} 天` : `剩余 ${days} 天`);
+        return (
+          `<tr><td>${x.kind === 'company' ? '公司证书' : '人员证书'}</td>` +
+          `<td>${esc(x.name || '')}</td>` +
+          `<td>${esc(x.cert_type || x.type_label || '')}</td>` +
+          `<td class="mono">${esc(x.expiry_date || '')}</td>` +
+          `<td>${esc(tail)}</td></tr>`
+        );
+      }).join('');
+      openModal({
+        title: '证书到期提醒',
+        size: 'lg',
+        dismissable: true,
+        html:
+          `<div class="notice danger">${ico('alert')}<div>以下 <b>${urgent.length}</b> 项证书将在 <b>3 个月内到期或已过期</b>，请及时办理延续 / 继续教育等手续：</div></div>` +
+          `<div class="preview-box" style="max-height:340px"><table class="tbl"><thead><tr>` +
+          `<th>类别</th><th>证书名称 / 姓名</th><th>证书类别</th><th>有效期至</th><th>状态</th>` +
+          `</tr></thead><tbody>${rows}</tbody></table></div>` +
+          (urgent.length > items.length ? `<div class="small muted" style="margin-top:8px">仅显示最紧急的 ${items.length} 项，完整清单请到「综合部 · 证书统计」查看。</div>` : '') +
+          (warnCount ? `<div class="small muted" style="margin-top:8px">另有 ${warnCount} 项证书将在 6 个月内到期（预警）。</div>` : '') +
+          `<div style="margin-top:12px"><a class="btn soft sm" href="#/certificates" data-close>${ico('shield')}查看证书统计</a></div>`,
+        foot: `<button class="btn primary" type="button" data-close>知道了</button>`,
+        onClose: () => { certAlertShowing = false; },
+      });
+    }, 320);
   }
 
   function renderPage(page) {
-    currentPage = page;
+    if (!PAGE_META[page]) page = 'home';
     const meta = PAGE_META[page];
+    if (!App.can(meta.perm)) {
+      const fallback = firstAllowedPage();
+      if (fallback !== page) {
+        location.hash = '#/' + fallback;
+        return;
+      }
+    }
+    currentPage = page;
     document.querySelectorAll('.nav-item').forEach((el) => el.classList.toggle('active', el.dataset.page === page));
     const crumb = document.getElementById('topbar-page');
     if (crumb) crumb.textContent = meta.title;
@@ -45,6 +127,7 @@
     } catch (e) {
       App.renderError(container, e);
     }
+    maybeCertAlert(page);
   }
 
   function onHashChange() {
@@ -52,6 +135,11 @@
     if (page === currentPage) return;
     renderPage(page);
   }
+  App.go = function (page) {
+    if (!PAGE_META[page]) page = 'home';
+    if (location.hash === '#/' + page) { renderPage(page); return; }
+    location.hash = '#/' + page;
+  };
 
   function resetAllPages() {
     Object.keys(App.Pages).forEach((k) => { if (App.Pages[k] && typeof App.Pages[k].reset === 'function') App.Pages[k].reset(); });
@@ -79,23 +167,25 @@
       title: '使用说明',
       size: 'lg',
       html:
-        `<div class="notice info">${ico('info')}<div>本软件为本地运行的单机版，所有数据保存在程序目录下的 <b>data/finance.db</b> 文件中（SQLite），无需联网、不会上传。可在右上角账号菜单 →「自动备份」中设置定时自动备份（本机目录，可选上传到自己的 WebDAV 网盘）。</div></div>` +
-        `<div class="mini-title"><span>推荐使用流程</span><span class="line"></span></div>` +
+        `<div class="notice info">${ico('info')}<div>本软件为「安徽交科 · 企业自用办公系统」，所有数据保存在 <code>data/finance.db</code>（SQLite）中，无需联网、不会上传。系统分为<b>财务部</b>、<b>业务部</b>、<b>综合部</b> 三个部门，管理员可在「用户设置」中为普通用户分配可访问的模块；可在右上角账号菜单 →「自动备份」中设置定时自动备份（本机目录，可选上传到自己的 WebDAV 网盘）。</div></div>` +
+        `<div class="mini-title"><span>部门与模块</span><span class="line"></span></div>` +
         `<div class="help-steps">` +
-        `<div class="help-step"><div class="n">STEP 01</div><div class="t">建公司与银行账户</div><div class="d">在“流水表”顶部点击“新增账户”，为每个银行分别建立账户（中行、建行、徽商银行等），每个账户单独建账、单独导出。</div></div>` +
-        `<div class="help-step"><div class="n">STEP 02</div><div class="t">导入银行流水</div><div class="d">“导入银行流水”支持 .xls / .xlsx / .csv，自动识别表头、摘要 / 用途 / 附言作为明细并推断费用类型；重复流水按“日期 + 交易方 + 金额”查重。</div></div>` +
-        `<div class="help-step"><div class="n">STEP 03</div><div class="t">项目编码与发票</div><div class="d">在“项目编码库”导入项目编码表；在“发票查询统计”用“识别发票 PDF”批量识别进项 / 销售发票，或在详情中勾选项目编码、补充合同与收款。</div></div>` +
-        `<div class="help-step"><div class="n">STEP 04</div><div class="t">付款与回款</div><div class="d">供应商库按进项发票销售方建立，查流水自动过滤往来、工程款，可手动查询流水关联并查看欠款金额；项目回款统计按购买方名称与流水交易方一致自动统计已收金额，也可手动查询流水关联。</div></div>` +
-        `<div class="help-step"><div class="n">STEP 05</div><div class="t">报销登记</div><div class="d">可导入日常流水表的“报销”工作表或手工登记；类型必须选择费用类类型，汇总时按支付日期并入对应费用小类。</div></div>` +
-        `<div class="help-step"><div class="n">STEP 06</div><div class="t">保证金与汇总导出</div><div class="d">保证金查询自动从流水表筛选“往来 + 明细含保证金”的支出流水，同交易方同金额的收入流水自动归为退回记录，可维护项目名称并查询勾选退回记录；模块 1–8 均可按时间区间导出 Excel，汇总查询统计按“大 / 小类 × 各银行账户 + 报销登记”矩阵展示。</div></div>` +
+        `<div class="help-step"><div class="n">财务部</div><div class="t">日常账务 · 项目与发票 · 统计与分析</div><div class="d">流水表、报销登记、项目编码库、发票查询统计、供应商库、项目回款统计、保证金查询、汇总查询统计。延续原有记账与报表流程，首页显示各账户余额合计与保证金待退还金额。</div></div>` +
+        `<div class="help-step"><div class="n">业务部</div><div class="t">合作项目结算</div><div class="d">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票 PDF / 税务局导出 Excel 识别，也可手动录入；数据独立保存，不写入财务部发票查询统计。可按项目编号查询并导出与《合作项目结算》同版式的 Excel。</div></div>` +
+        `<div class="help-step"><div class="n">综合部</div><div class="t">仓管台账 · 证书统计</div><div class="d">仓管台账包含参数表、入库记录、出库记录、库存统计四个小模块，支持导入现有《仓库台账》Excel；出库记录可按项目编码查询与导出，四类数据均支持批量删除。证书统计分为公司证书与人员证书，记录有效期，到期前 6 个月开始预警，剩余 3 个月或已过期时每次进入综合部栏目会弹窗提醒。</div></div>` +
         `</div>` +
+        `<div class="mini-title"><span>首页与账号</span><span class="line"></span></div>` +
+        `<ul class="help-list">` +
+        `<li><b>首页概览：</b>登录后默认显示部门卡片与概览——财务部显示账户余额合计、保证金待退还金额；业务部不显示概览；综合部显示证书数量与临期预警。</li>` +
+        `<li><b>管理员账号：</b>首次进入系统时可自定义管理员用户名（留空默认「安徽交科」）并设置密码；管理员可新增普通用户，并为普通用户勾选可访问的模块，未勾选的模块菜单会隐藏且接口会拒绝访问。</li>` +
+        `<li><b>普通用户：</b>只能看到管理员分配的部门与模块，首页只显示有权限的部门卡片；可在右上角账号菜单修改自己的登录密码。</li>` +
+        `</ul>` +
         `<div class="mini-title"><span>常见问题</span><span class="line"></span></div>` +
         `<ul class="help-list">` +
-        `<li><b>删除流水为什么要点两次？</b>删除流水属于不可恢复操作：第一遍核对内容，第二遍确认“不可恢复”后才会真正删除，删除后账户余额自动重算。在“导入记录”中也可以整批撤销某次导入（同样两次确认）。</li>` +
-        `<li><b>导入已有流水表提示“冲突”怎么办？</b>日期、交易方、金额都相同的记录会被识别为冲突，弹出提示后可选择“覆盖已有记录”（更新明细 / 类型）或“跳过相同记录”。</li>` +
-        `<li><b>费用类型可以自己加吗？</b>可以。在左下角“费用类型管理”中新增、改名、调整大类或停用；改名会同步更新已使用该类型的流水与报销。</li>` +
-        `<li><b>汇总统计为什么有“资金往来”？</b>往来、贷款、还贷款、报销属于资金往来，不计入支出 / 收入合计，单独列示，避免与报销登记重复统计。</li>` +
-        `<li><b>数据在哪里？</b>程序目录下 <code>data/finance.db</code>。在右上角账号菜单 →「自动备份」里可以设置定时自动备份：每次按周期把数据库完整备份到本机 <code>data/backup</code>，勾选 WebDAV 后还会同时上传到自己的 WebDAV 网盘（坚果云、Nextcloud、NAS 等），超出保留份数的旧备份自动清理；也可以手动复制整个 <code>data</code> 文件夹。</li>` +
+        `<li><b>删除流水为什么要点两次？</b>删除属于不可恢复操作：第一遍核对内容，第二遍确认“不可恢复”后才会真正删除；仓管台账、证书统计的批量删除同样需要两遍确认。</li>` +
+        `<li><b>合作项目结算的计算口径？</b>进项税差额 = 开票信息税额合计 − 预缴税款税额合计 − 成本发票税额合计（增值税普通发票税额记为“-”，不计入成本发票税额合计）；成本票差额 = 开票信息含税金额合计 − 成本发票含税金额合计；支付明细中，该销售单位首次发票剩余金额 = 该单位成本发票含税金额合计 − 本次支付，之后 = 上次剩余金额 − 本次支付；库存金额首次 = 成本发票含税金额合计 − 本次支付，之后 = 上次库存金额 − 本次支付。</li>` +
+        `<li><b>导入已有流水表提示“冲突”怎么办？</b>日期、交易方、金额都相同的记录会被识别为冲突，弹出提示后可选择“覆盖已有记录”或“跳过相同记录”。</li>` +
+        `<li><b>数据在哪里？</b>程序目录下 <code>data/finance.db</code>。在右上角账号菜单 →「自动备份」可设置定时自动备份到本机 <code>data/backup</code>，勾选 WebDAV 后同时上传到自己的 WebDAV 网盘，超出保留份数的旧备份自动清理。</li>` +
         `</ul>`,
       foot: `<button class="btn primary" type="button" data-close>知道了</button>`,
     });
@@ -529,7 +619,39 @@
   }
 
   // ------------------------------------------------------------------ 登录认证
-  const auth = { info: { initialized: false, user: null }, appBound: false };
+  const auth = { info: { initialized: false, user: null, adminUsername: '安徽交科', modules: [] }, appBound: false };
+
+  function applyAuth(user, modules) {
+    const u = user || null;
+    App.state.user = u;
+    App.state.isAdmin = !!(u && u.role === 'admin');
+    App.state.permissions = u && Array.isArray(u.permissions) ? u.permissions.slice() : [];
+    if (Array.isArray(modules) && modules.length) App.state.modules = modules;
+  }
+
+  // 根据可访问模块隐藏侧栏无权限的菜单与空分组
+  function applyNavPermissions() {
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
+    sidebar.querySelectorAll('.nav-item[data-perm]').forEach((el) => {
+      el.hidden = !App.can(el.dataset.perm);
+    });
+    const groups = {};
+    sidebar.querySelectorAll('[data-nav-group]').forEach((el) => { groups[el.dataset.navGroup] = true; });
+    Object.keys(groups).forEach((g) => {
+      let any = false;
+      sidebar.querySelectorAll(`.nav[data-nav-group="${g}"]`).forEach((nav) => {
+        const has = Array.from(nav.querySelectorAll('.nav-item')).some((it) => !it.hidden);
+        nav.hidden = !has;
+        if (has) any = true;
+      });
+      sidebar.querySelectorAll(`.nav-group-label[data-nav-group="${g}"]`).forEach((lb) => { lb.hidden = !any; });
+    });
+    const btnUsers = document.getElementById('btn-users');
+    if (btnUsers) btnUsers.hidden = !App.state.isAdmin;
+    const popRole = document.getElementById('user-pop-role');
+    if (popRole) popRole.textContent = App.state.isAdmin ? '管理员' : '普通用户';
+  }
 
   function setLoginErr(id, msg) {
     const el = document.getElementById(id);
@@ -541,9 +663,14 @@
   async function refreshAuth() {
     try {
       const st = await api('/api/auth/status', { allow401: true });
-      auth.info = { initialized: !!st.initialized, user: st.user || null, adminUsername: st.admin_username || '安徽交科' };
+      auth.info = {
+        initialized: !!st.initialized, user: st.user || null,
+        adminUsername: st.admin_username || '安徽交科', modules: st.modules || [],
+      };
+      applyAuth(st.user, st.modules);
     } catch (e) {
-      auth.info = { initialized: false, user: null };
+      auth.info = { initialized: false, user: null, adminUsername: '安徽交科', modules: [] };
+      applyAuth(null);
     }
     return auth.info;
   }
@@ -605,8 +732,11 @@
     setupForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       setLoginErr('setup-err', '');
+      const username = (setupForm.querySelector('[name="username"]').value || '').trim();
       const pw = setupForm.querySelector('[name="password"]').value;
       const confirmPw = setupForm.querySelector('[name="confirm"]').value;
+      if (username && username.length < 2) { setLoginErr('setup-err', '管理员账号至少 2 个字符（留空默认「安徽交科」）'); return; }
+      if (username && /\s/.test(username)) { setLoginErr('setup-err', '管理员账号不能包含空格'); return; }
       if (!pw) { setLoginErr('setup-err', '请设置登录密码'); return; }
       if (pw !== pw.trim()) { setLoginErr('setup-err', '密码首尾不能包含空格'); return; }
       if (pw.length < 6) { setLoginErr('setup-err', '密码至少 6 位'); return; }
@@ -615,17 +745,18 @@
       btn.disabled = true;
       btn.textContent = '正在设置…';
       try {
-        const res = await api('/api/auth/setup', { method: 'POST', body: { password: pw, confirm: confirmPw }, allow401: true });
-        auth.info = { initialized: true, user: res.user, adminUsername: res.user.username };
+        const res = await api('/api/auth/setup', { method: 'POST', body: { username: username || '安徽交科', password: pw, confirm: confirmPw }, allow401: true });
+        auth.info = { initialized: true, user: res.user, adminUsername: res.user.username, modules: auth.info.modules || [] };
+        applyAuth(res.user, auth.info.modules);
         setupForm.reset();
-        toast('管理员密码已设置', 'ok');
+        toast('管理员账号与密码已设置', 'ok');
         await enterApp(true);
       } catch (err) {
         setLoginErr('setup-err', err.message || '设置失败');
         if (err.status === 409) { await refreshAuth(); showLogin(); }
       } finally {
         btn.disabled = false;
-        btn.textContent = '设置密码并进入系统';
+        btn.textContent = '设置并进入系统';
       }
     });
 
@@ -642,7 +773,8 @@
       btn.textContent = '正在登录…';
       try {
         const res = await api('/api/auth/login', { method: 'POST', body: { username: u, password: p }, allow401: true });
-        auth.info = { initialized: true, user: res.user, adminUsername: res.user.username };
+        auth.info = { initialized: true, user: res.user, adminUsername: res.user.username, modules: auth.info.modules || [] };
+        applyAuth(res.user, auth.info.modules);
         pInput.value = '';
         toast('登录成功', 'ok');
         await enterApp(true);
@@ -695,6 +827,8 @@
       if (!pop.hidden && !pop.contains(e.target) && e.target !== chip && !chip.contains(e.target)) pop.hidden = true;
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) pop.hidden = true; });
+    const btnUsers = pop.querySelector('#btn-users');
+    if (btnUsers) btnUsers.addEventListener('click', () => { pop.hidden = true; location.hash = '#/users'; });
     pop.querySelector('#btn-backup').addEventListener('click', () => { pop.hidden = true; openBackup(); });
     pop.querySelector('#btn-change-pw').addEventListener('click', () => { pop.hidden = true; openChangePassword(); });
     pop.querySelector('#btn-logout').addEventListener('click', () => {
@@ -704,7 +838,9 @@
         text: '确定退出当前账号吗？退出后需要重新输入用户名和密码才能进入。',
         onOk: async () => {
           try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
-          auth.info = { initialized: true, user: null };
+          auth.info = { initialized: true, user: null, adminUsername: auth.info.adminUsername, modules: auth.info.modules || [] };
+          applyAuth(null);
+          currentPage = '';
           clearAppView();
           showLogin();
         },
@@ -716,9 +852,14 @@
 
   async function enterApp(fresh) {
     hideLogin();
+    applyNavPermissions();
     renderUserChip();
     if (!auth.appBound) { bindAppChrome(); auth.appBound = true; }
-    if (fresh) resetAllPages();
+    if (fresh) {
+      resetAllPages();
+      currentPage = '';
+      try { history.replaceState(null, '', '#/home'); } catch (e) { location.hash = '#/home'; }
+    }
     await loadAppData();
   }
 
@@ -740,7 +881,8 @@
       return;
     }
     renderCompanySelect();
-    if (!location.hash) location.hash = '#/ledger';
+    applyNavPermissions();
+    if (!location.hash) location.hash = '#/home';
     renderPage(parseHash());
   }
 

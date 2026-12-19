@@ -283,6 +283,212 @@ CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- =========================================================================
+-- v1.3.0：部门扩展（业务部 / 综合部）与用户模块权限
+-- =========================================================================
+
+-- 业务部：合作项目结算（一个项目一条结算台账）
+CREATE TABLE IF NOT EXISTS biz_settlements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    project_code TEXT NOT NULL DEFAULT '',
+    project_name TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(company_id, project_code)
+);
+
+-- 合作项目结算 · 开票信息统计（不影响财务部发票查询统计）
+CREATE TABLE IF NOT EXISTS biz_invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    settlement_id INTEGER NOT NULL REFERENCES biz_settlements(id) ON DELETE CASCADE,
+    company_id INTEGER NOT NULL,
+    date TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    tax_amount REAL NOT NULL DEFAULT 0,
+    tax_rate REAL,
+    prepay_tax REAL NOT NULL DEFAULT 0,
+    invoice_no TEXT NOT NULL DEFAULT '',
+    buyer TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'manual',
+    filename TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_biz_invoices_st ON biz_invoices(settlement_id);
+
+-- 合作项目结算 · 回款信息（手动录入）
+CREATE TABLE IF NOT EXISTS biz_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    settlement_id INTEGER NOT NULL REFERENCES biz_settlements(id) ON DELETE CASCADE,
+    company_id INTEGER NOT NULL,
+    date TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_biz_receipts_st ON biz_receipts(settlement_id);
+
+-- 合作项目结算 · 成本发票明细（不影响财务部发票查询统计）
+CREATE TABLE IF NOT EXISTS biz_cost_invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    settlement_id INTEGER NOT NULL REFERENCES biz_settlements(id) ON DELETE CASCADE,
+    company_id INTEGER NOT NULL,
+    date TEXT NOT NULL DEFAULT '',
+    supplier TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT '专',
+    tax_rate REAL,
+    tax_amount REAL NOT NULL DEFAULT 0,
+    amount_total REAL NOT NULL DEFAULT 0,
+    invoice_no TEXT NOT NULL DEFAULT '',
+    buyer TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'manual',
+    filename TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_biz_cost_st ON biz_cost_invoices(settlement_id);
+
+-- 合作项目结算 · 支付明细（发票剩余金额 / 库存金额按规则实时计算）
+CREATE TABLE IF NOT EXISTS biz_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    settlement_id INTEGER NOT NULL REFERENCES biz_settlements(id) ON DELETE CASCADE,
+    company_id INTEGER NOT NULL,
+    date TEXT NOT NULL DEFAULT '',
+    payee TEXT NOT NULL DEFAULT '',
+    linked_supplier TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_biz_payments_st ON biz_payments(settlement_id);
+
+-- 合作项目结算 · 收费情况明细（手动录入）
+CREATE TABLE IF NOT EXISTS biz_fees (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    settlement_id INTEGER NOT NULL REFERENCES biz_settlements(id) ON DELETE CASCADE,
+    company_id INTEGER NOT NULL,
+    date TEXT NOT NULL DEFAULT '',
+    management_fee REAL NOT NULL DEFAULT 0,
+    tax_fee REAL NOT NULL DEFAULT 0,
+    other_fee REAL NOT NULL DEFAULT 0,
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_biz_fees_st ON biz_fees(settlement_id);
+
+-- 综合部 · 仓管台账：参数表
+CREATE TABLE IF NOT EXISTS wh_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    wh_code TEXT NOT NULL DEFAULT '',
+    dept TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL DEFAULT '',
+    l4_code TEXT NOT NULL DEFAULT '',
+    l4_name TEXT NOT NULL DEFAULT '',
+    asset_name TEXT NOT NULL DEFAULT '',
+    brand TEXT NOT NULL DEFAULT '',
+    spec TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    measure_unit TEXT NOT NULL DEFAULT '',
+    purchase_qty REAL NOT NULL DEFAULT 0,
+    price REAL NOT NULL DEFAULT 0,
+    receive_date TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    shelf TEXT NOT NULL DEFAULT '',
+    opening_stock REAL NOT NULL DEFAULT 0,
+    min_stock REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(company_id, wh_code)
+);
+
+-- 综合部 · 仓管台账：入库记录
+CREATE TABLE IF NOT EXISTS wh_inbound (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    date TEXT NOT NULL DEFAULT '',
+    wh_code TEXT NOT NULL DEFAULT '',
+    qty REAL NOT NULL DEFAULT 0,
+    asset_name TEXT NOT NULL DEFAULT '',
+    brand TEXT NOT NULL DEFAULT '',
+    spec TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL DEFAULT '',
+    price REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wh_in_company ON wh_inbound(company_id, wh_code);
+
+-- 综合部 · 仓管台账：出库记录
+CREATE TABLE IF NOT EXISTS wh_outbound (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    date TEXT NOT NULL DEFAULT '',
+    wh_code TEXT NOT NULL DEFAULT '',
+    qty REAL NOT NULL DEFAULT 0,
+    picker TEXT NOT NULL DEFAULT '',
+    asset_name TEXT NOT NULL DEFAULT '',
+    brand TEXT NOT NULL DEFAULT '',
+    spec TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL DEFAULT '',
+    price REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    project_code TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wh_out_company ON wh_outbound(company_id, wh_code);
+CREATE INDEX IF NOT EXISTS idx_wh_out_project ON wh_outbound(company_id, project_code);
+
+-- 综合部 · 证书统计：公司证书
+CREATE TABLE IF NOT EXISTS cert_company (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    cert_no TEXT NOT NULL DEFAULT '',
+    long_term INTEGER NOT NULL DEFAULT 0,
+    expiry_date TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cert_company ON cert_company(company_id);
+
+-- 综合部 · 证书统计：人员证书（一行一张证书）
+CREATE TABLE IF NOT EXISTS cert_person (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    id_card TEXT NOT NULL DEFAULT '',
+    cert_type TEXT NOT NULL DEFAULT '',
+    cert_no TEXT NOT NULL DEFAULT '',
+    long_term INTEGER NOT NULL DEFAULT 0,
+    expiry_date TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cert_person ON cert_person(company_id);
+
+-- 用户可访问模块权限（仅普通用户需要配置；管理员默认拥有全部权限）
+CREATE TABLE IF NOT EXISTS user_permissions (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    module_key TEXT NOT NULL,
+    PRIMARY KEY (user_id, module_key)
+);
 """
 
 

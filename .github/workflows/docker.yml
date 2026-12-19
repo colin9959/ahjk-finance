@@ -41,7 +41,7 @@ jobs:
             type=sha,prefix=sha-,format=short
           labels: |
             org.opencontainers.image.title=ahjk-finance
-            org.opencontainers.image.description=企业财务自用流水查询软件（NAS / Docker 版）
+            org.opencontainers.image.description=安徽交科 企业自用办公系统（NAS / Docker 版）
 
       - name: Build and push
         uses: docker/build-push-action@v6

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""登录认证：管理员账号「安徽交科」，密码在初次登录时由用户设置。"""
+"""登录认证与用户权限：首次进入可自定义管理员账号与密码；管理员可新增普通用户并分配可访问模块。"""
 from datetime import timedelta
 import secrets
 
@@ -11,10 +11,28 @@ from db import db_session, now_str
 bp = Blueprint("auth", __name__)
 
 BRAND_NAME = "安徽交科"
-ADMIN_USERNAME = "安徽交科"
+ADMIN_USERNAME = "安徽交科"  # 旧账本 / 重置后的默认管理员用户名（首次设置时可自行修改）
 HASH_METHOD = "pbkdf2:sha256"
 PW_MIN, PW_MAX = 6, 64
+USERNAME_MIN, USERNAME_MAX = 2, 32
 SESSION_DAYS = 30
+
+# 可分配权限的模块（顺序即前端展示顺序）
+PERMISSION_MODULES = [
+    {"key": "ledger", "name": "流水表", "dept": "finance"},
+    {"key": "reimburse", "name": "报销登记", "dept": "finance"},
+    {"key": "projects", "name": "项目编码库", "dept": "finance"},
+    {"key": "invoices", "name": "发票查询统计", "dept": "finance"},
+    {"key": "parties", "name": "供应商库", "dept": "finance"},
+    {"key": "collections", "name": "项目回款统计", "dept": "finance"},
+    {"key": "guarantee", "name": "保证金查询", "dept": "finance"},
+    {"key": "summary", "name": "汇总查询统计", "dept": "finance"},
+    {"key": "biz_settlement", "name": "合作项目结算", "dept": "business"},
+    {"key": "warehouse", "name": "仓管台账", "dept": "general"},
+    {"key": "certificates", "name": "证书统计", "dept": "general"},
+]
+MODULE_KEYS = [m["key"] for m in PERMISSION_MODULES]
+MODULE_NAMES = {m["key"]: m["name"] for m in PERMISSION_MODULES}
 
 # 无需登录即可访问的接口
 PUBLIC_API = {
@@ -26,10 +44,26 @@ PUBLIC_API = {
 }
 
 
-def _user_public(row):
+def _user_permissions(conn, row):
+    """返回该用户可访问的模块 key 列表（管理员拥有全部模块）。"""
+    if not row:
+        return []
+    if row["role"] == "admin":
+        return list(MODULE_KEYS)
+    rows = conn.execute("SELECT module_key FROM user_permissions WHERE user_id=?", (row["id"],)).fetchall()
+    got = {r["module_key"] for r in rows}
+    return [k for k in MODULE_KEYS if k in got]
+
+
+def _user_public(conn, row):
     if not row:
         return None
-    return {"id": row["id"], "username": row["username"], "role": row["role"]}
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "role": row["role"],
+        "permissions": _user_permissions(conn, row),
+    }
 
 
 def current_user_row(conn):
@@ -56,6 +90,77 @@ def _check_new_password(pw, confirm):
         raise ValueError("两次输入的密码不一致")
 
 
+def _check_username(username):
+    username = str(username or "").strip()
+    if not username:
+        raise ValueError("请填写用户名")
+    if len(username) < USERNAME_MIN:
+        raise ValueError(f"用户名至少 {USERNAME_MIN} 个字符")
+    if len(username) > USERNAME_MAX:
+        raise ValueError(f"用户名最长 {USERNAME_MAX} 个字符")
+    if any(ch.isspace() for ch in username):
+        raise ValueError("用户名不能包含空格")
+    if any(ord(ch) < 32 for ch in username):
+        raise ValueError("用户名包含无效字符")
+    return username
+
+
+def _norm_permissions(raw):
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    if not isinstance(raw, list):
+        return []
+    got = set()
+    for k in raw:
+        k = str(k or "").strip()
+        if k in MODULE_NAMES:
+            got.add(k)
+    return [k for k in MODULE_KEYS if k in got]
+
+
+def _permission_for(path, method):
+    """按接口路径判断所需权限：('any'|'admin'|'perm', module_key)。"""
+    if path.startswith("/api/auth/users"):
+        return ("admin", "")
+    if path.startswith("/api/auth/") or path == "/api/health":
+        return ("any", "")
+    if path in ("/api/bootstrap", "/api/home/overview"):
+        return ("any", "")
+    if path.startswith("/api/backup"):
+        return ("admin", "")
+    if (path.startswith("/api/companies") or path.startswith("/api/accounts")
+            or path.startswith("/api/fee-types")):
+        return ("admin", "")
+    if path.startswith("/api/biz") or path.startswith("/api/export/biz"):
+        return ("perm", "biz_settlement")
+    if path.startswith("/api/warehouse") or path.startswith("/api/export/warehouse"):
+        return ("perm", "warehouse")
+    if path.startswith("/api/certificates") or path.startswith("/api/export/certificates"):
+        return ("perm", "certificates")
+    if path.startswith("/api/projects") or path.startswith("/api/export/projects"):
+        if method == "GET":
+            # 项目编码库为共享基础数据：业务部结算、综合部仓管选择项目时可读取
+            return ("any", "")
+        return ("perm", "projects")
+    if path.startswith("/api/transactions") or path.startswith("/api/import") or path.startswith("/api/export/flows"):
+        return ("perm", "ledger")
+    if path.startswith("/api/reimburse") or path.startswith("/api/export/reimburse"):
+        return ("perm", "reimburse")
+    if (path.startswith("/api/parties") or path.startswith("/api/export/parties")
+            or path.startswith("/api/export/party-flows")):
+        return ("perm", "parties")
+    if path.startswith("/api/collections") or path.startswith("/api/export/collections"):
+        return ("perm", "collections")
+    if path.startswith("/api/deposits") or path.startswith("/api/export/deposits"):
+        return ("perm", "guarantee")
+    if path.startswith("/api/summary") or path.startswith("/api/export/summary"):
+        return ("perm", "summary")
+    if (path.startswith("/api/invoices") or path.startswith("/api/receipts")
+            or path.startswith("/api/export/invoices")):
+        return ("perm", "invoices")
+    return ("any", "")
+
+
 @bp.before_app_request
 def _auth_guard():
     path = request.path
@@ -65,8 +170,18 @@ def _auth_guard():
         return None
     with db_session() as conn:
         row = current_user_row(conn)
-    if not row:
-        return jsonify(ok=False, error="请先登录后再操作", need_login=True), 401
+        if not row:
+            return jsonify(ok=False, error="请先登录后再操作", need_login=True), 401
+        kind, key = _permission_for(path, request.method)
+        if kind == "admin":
+            if row["role"] != "admin":
+                return jsonify(ok=False, error="该功能仅管理员可使用", need_permission=True), 403
+        elif kind == "perm":
+            if row["role"] != "admin":
+                perms = _user_permissions(conn, row)
+                if key not in perms:
+                    name = MODULE_NAMES.get(key, key)
+                    return jsonify(ok=False, error=f"当前账号没有访问「{name}」模块的权限，请联系管理员开通", need_permission=True), 403
     return None
 
 
@@ -75,36 +190,43 @@ def auth_status():
     with db_session() as conn:
         initialized = _users_exist(conn)
         row = current_user_row(conn)
+        admin = conn.execute("SELECT username FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
+        admin_username = admin["username"] if admin else ADMIN_USERNAME
+        user = _user_public(conn, row)
     return jsonify(
         ok=True,
         brand=BRAND_NAME,
-        admin_username=ADMIN_USERNAME,
+        admin_username=admin_username,
         initialized=initialized,
         authenticated=bool(row),
-        user=_user_public(row),
+        user=user,
+        modules=PERMISSION_MODULES,
     )
 
 
 @bp.post("/api/auth/setup")
 def auth_setup():
-    """初次使用：为管理员账号「安徽交科」设置密码，并自动登录。"""
+    """初次使用：设置管理员账号（默认“安徽交科”，可修改）与密码，并自动登录。"""
     data = request.get_json(silent=True) or {}
+    username = _check_username(data.get("username") or ADMIN_USERNAME)
     pw = data.get("password")
     confirm = data.get("confirm")
     with db_session() as conn:
         if _users_exist(conn):
-            return jsonify(ok=False, error="管理员密码已设置，请直接登录", initialized=True), 409
+            return jsonify(ok=False, error="管理员账号与密码已设置，请直接登录", initialized=True), 409
         _check_new_password(pw, confirm)
         ts = now_str()
         cur = conn.execute(
             "INSERT INTO users(username, password_hash, role, created_at, updated_at) VALUES (?,?,?,?,?)",
-            (ADMIN_USERNAME, generate_password_hash(pw, method=HASH_METHOD), "admin", ts, ts),
+            (username, generate_password_hash(pw, method=HASH_METHOD), "admin", ts, ts),
         )
         uid = cur.lastrowid
+        row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        user = _user_public(conn, row)
     session.clear()
     session["uid"] = uid
     session.permanent = True
-    return jsonify(ok=True, user={"id": uid, "username": ADMIN_USERNAME, "role": "admin"})
+    return jsonify(ok=True, user=user)
 
 
 @bp.post("/api/auth/login")
@@ -116,14 +238,15 @@ def auth_login():
         raise ValueError("请输入用户名和密码")
     with db_session() as conn:
         if not _users_exist(conn):
-            return jsonify(ok=False, error="尚未设置管理员密码，请先完成初次设置", need_setup=True), 400
+            return jsonify(ok=False, error="尚未设置管理员账号，请先完成初次设置", need_setup=True), 400
         row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-    if not row or not check_password_hash(row["password_hash"], password):
-        return jsonify(ok=False, error="用户名或密码错误"), 401
+        if not row or not check_password_hash(row["password_hash"], password):
+            return jsonify(ok=False, error="用户名或密码错误"), 401
+        user = _user_public(conn, row)
     session.clear()
     session["uid"] = row["id"]
     session.permanent = True
-    return jsonify(ok=True, user=_user_public(row))
+    return jsonify(ok=True, user=user)
 
 
 @bp.post("/api/auth/logout")
@@ -152,6 +275,89 @@ def auth_change_password():
     return jsonify(ok=True)
 
 
+# ---------------------------------------------------------------------------
+# 用户管理（仅管理员）
+# ---------------------------------------------------------------------------
+
+@bp.get("/api/auth/users")
+def api_users():
+    with db_session() as conn:
+        rows = conn.execute("SELECT * FROM users ORDER BY CASE WHEN role='admin' THEN 0 ELSE 1 END, id").fetchall()
+        users = []
+        for r in rows:
+            u = _user_public(conn, r)
+            u["created_at"] = r["created_at"]
+            u["updated_at"] = r["updated_at"]
+            users.append(u)
+    return jsonify(ok=True, users=users, modules=PERMISSION_MODULES)
+
+
+@bp.post("/api/auth/users")
+def api_user_create():
+    data = request.get_json(silent=True) or {}
+    username = _check_username(data.get("username"))
+    pw = data.get("password")
+    confirm = data.get("confirm") if data.get("confirm") is not None else pw
+    permissions = _norm_permissions(data.get("permissions"))
+    with db_session() as conn:
+        if conn.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+            raise ValueError(f"用户名“{username}”已存在")
+        _check_new_password(pw, confirm)
+        ts = now_str()
+        cur = conn.execute(
+            "INSERT INTO users(username, password_hash, role, created_at, updated_at) VALUES (?,?,?,?,?)",
+            (username, generate_password_hash(pw, method=HASH_METHOD), "user", ts, ts),
+        )
+        uid = cur.lastrowid
+        for key in permissions:
+            conn.execute("INSERT OR IGNORE INTO user_permissions(user_id, module_key) VALUES (?,?)", (uid, key))
+        row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        user = _user_public(conn, row)
+    return jsonify(ok=True, user=user)
+
+
+@bp.put("/api/auth/users/<int:uid>")
+def api_user_update(uid):
+    data = request.get_json(silent=True) or {}
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        if not row:
+            raise ValueError("用户不存在")
+        if row["role"] == "admin":
+            raise ValueError("管理员账号请在右上角账号菜单中修改密码")
+        ts = now_str()
+        if data.get("password"):
+            pw = data.get("password")
+            confirm = data.get("confirm") if data.get("confirm") is not None else pw
+            _check_new_password(pw, confirm)
+            conn.execute(
+                "UPDATE users SET password_hash=?, updated_at=? WHERE id=?",
+                (generate_password_hash(pw, method=HASH_METHOD), ts, uid),
+            )
+        if "permissions" in data:
+            permissions = _norm_permissions(data.get("permissions"))
+            conn.execute("DELETE FROM user_permissions WHERE user_id=?", (uid,))
+            for key in permissions:
+                conn.execute("INSERT OR IGNORE INTO user_permissions(user_id, module_key) VALUES (?,?)", (uid, key))
+        conn.execute("UPDATE users SET updated_at=? WHERE id=?", (ts, uid))
+        row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        user = _user_public(conn, row)
+    return jsonify(ok=True, user=user)
+
+
+@bp.delete("/api/auth/users/<int:uid>")
+def api_user_delete(uid):
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        if not row:
+            raise ValueError("用户不存在")
+        if row["role"] == "admin":
+            raise ValueError("管理员账号不能删除")
+        conn.execute("DELETE FROM user_permissions WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM users WHERE id=?", (uid,))
+    return jsonify(ok=True)
+
+
 def ensure_session_secret(conn):
     """读取或生成会话签名密钥（存于 app_meta，随数据库文件一起保存）。"""
     row = conn.execute("SELECT value FROM app_meta WHERE key='session_secret'").fetchone()
@@ -163,8 +369,9 @@ def ensure_session_secret(conn):
 
 
 def reset_admin_password():
-    """清空所有登录账号，下次启动时重新进入“初次设置密码”流程；业务数据不受影响。"""
+    """清空所有登录账号，下次启动时重新进入“初次设置账号密码”流程；业务数据不受影响。"""
     with db_session() as conn:
+        conn.execute("DELETE FROM user_permissions")
         conn.execute("DELETE FROM users")
     return True
 

@@ -8,9 +8,13 @@
       companies: [],
       accounts: [],
       feeTypes: [],
-      page: 'ledger',
+      page: 'home',
       filters: {},
       loaded: false,
+      user: null,
+      permissions: [],
+      isAdmin: false,
+      modules: [],
     },
     Pages: {},
   };
@@ -22,8 +26,18 @@
   App.EXPENSE_CATS = EXPENSE_CATS;
   App.DIR_LABEL = DIR_LABEL;
 
+  // ------------------------------------------------------------------ 账号权限
+  // 管理员拥有全部模块；普通用户按分配的可访问模块判断。
+  App.can = function (perm) {
+    if (!perm || perm === 'any') return true;
+    if (perm === 'admin') return !!App.state.isAdmin;
+    return !!App.state.isAdmin || (App.state.permissions || []).indexOf(perm) >= 0;
+  };
+  App.isAdmin = function () { return !!App.state.isAdmin; };
+
   // ------------------------------------------------------------------ 图标
   const ICONS = {
+    home: '<path d="M4 11.2 12 4.2l8 7"/><path d="M6.3 9.8v9.7h11.4V9.8"/><path d="M9.8 19.5v-5.3h4.4v5.3"/>',
     ledger: '<path d="M5 4.5h11.5A2.5 2.5 0 0 1 19 7v12.5H7.5A2.5 2.5 0 0 1 5 17z"/><path d="M5 17a2.5 2.5 0 0 1 2.5-2.5H19"/><path d="M9 8.5h6M9 12h4"/>',
     wallet: '<rect x="3.5" y="6" width="17" height="13" rx="2.5"/><path d="M3.5 10h17"/><path d="M16 14.6h2"/>',
     folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',

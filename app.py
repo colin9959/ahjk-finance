@@ -55,6 +55,8 @@ ensure_runtime_db()
 from routes_analysis import bp as analysis_bp  # noqa: E402
 from routes_auth import bp as auth_bp  # noqa: E402
 from routes_backup import bp as backup_bp  # noqa: E402
+from routes_business import bp as business_bp  # noqa: E402
+from routes_general import bp as general_bp  # noqa: E402
 from routes_invoice import bp as invoice_bp  # noqa: E402
 from routes_ledger import bp as ledger_bp  # noqa: E402
 
@@ -62,6 +64,8 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(ledger_bp)
 app.register_blueprint(invoice_bp)
 app.register_blueprint(analysis_bp)
+app.register_blueprint(business_bp)
+app.register_blueprint(general_bp)
 app.register_blueprint(backup_bp)
 
 
@@ -77,7 +81,7 @@ def favicon():
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, app="安徽交科", version="1.2.8")
+    return jsonify(ok=True, app="安徽交科", version="1.3.0")
 
 
 @app.errorhandler(ValueError)
@@ -149,7 +153,7 @@ def main():
         from routes_auth import ADMIN_USERNAME, reset_admin_password
 
         reset_admin_password()
-        print(f"已清除登录账号，下次打开软件时请重新为管理员「{ADMIN_USERNAME}」设置密码（业务数据不受影响）。", flush=True)
+        print(f"已清除登录账号，下次打开软件时请重新设置管理员账号（默认「{ADMIN_USERNAME}」）和密码（业务数据不受影响）。", flush=True)
         return
     # 启动后台自动备份调度（按 app_meta 中的 backup_config 定时执行）
     from routes_backup import start_scheduler
@@ -164,7 +168,7 @@ def main():
         port = _pick_port(host, 8765)
     local_url = f"http://127.0.0.1:{port}"
     print("=" * 56, flush=True)
-    print("  安徽交科 · 企业自用流水查询软件", flush=True)
+    print("  安徽交科 · 企业自用办公系统", flush=True)
     if is_local:
         print(f"  访问地址：{local_url}", flush=True)
     else:
