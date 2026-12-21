@@ -729,7 +729,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">综合部</span>证书统计</div>` +
-      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，列表默认<b>折叠只显示第一本证书</b>，点击姓名旁的“N 本”可展开其余证书、再点“收起”折叠。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入“证书统计”栏目时如有 3 个月内到期或已过期证书会弹窗提醒（仓管台账不弹窗）。每本证书可在操作列「扫描件」中上传<b>证书扫描件</b>作为附件（存放于 data/附件/证书，Docker / NAS 为 /data/附件/证书），支持预览、下载。</div></div>` +
+      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，列表默认<b>折叠只显示第一本证书</b>，点击姓名旁的“N 本”可展开其余证书、再点“收起”折叠。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入“证书统计”栏目时如有 3 个月内到期或已过期证书会弹窗提醒（仓管台账不弹窗）。每本证书可在操作列「扫描件」中上传<b>证书扫描件</b>作为附件（企业证书存放于 data/附件/证书/企业资料/[证书名称]，人员证书存放于 data/附件/证书/人员证书/[姓名]/[证书名称]，Docker / NAS 对应 /data/附件/证书/企业资料/[证书名称]、/data/附件/证书/人员证书/[姓名]/[证书名称]），支持预览、下载。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button>` +
       `<button class="btn soft" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button>` +

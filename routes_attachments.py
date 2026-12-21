@@ -1,17 +1,20 @@
 # -*- coding: utf-8 -*-
 """通用附件：证书扫描件、项目合同扫描件。
 
-存储位置：数据库所在目录下的「附件」文件夹——
-  - 证书扫描件：<数据目录>/附件/证书（Docker / NAS 即 /data/附件/证书）
-  - 合同扫描件：<数据目录>/附件/合同（Docker / NAS 即 /data/附件/合同）
+存储位置：数据库所在目录下的「附件」文件夹（Docker / NAS 即 /data/附件），按业务归类到子文件夹：
+  - 项目合同：附件/合同/<项目编码-项目名称>/
+  - 企业证书：附件/证书/企业资料/<证书名称>/
+  - 人员证书：附件/证书/人员证书/<姓名>/<证书名称>/
 数据库 finance.db 在 data/ 下，附件与它同级放在 data/附件/，整目录拷贝 data/ 即可一起迁移。
 
 - 文件名用随机编号保存（避免重名与非法字符），原文件名记录在 attachments.orig_name，下载时还原。
+- 子目录名称按项目编码/名称、证书名称、人员姓名生成并清洗非法字符；旧版扁平存放的文件在上传时自动归入对应子目录。
 - 支持常见扫描件格式：JPG / PNG / WebP / BMP / GIF / TIF / PDF；单个文件 ≤ 30MB，每个记录最多 20 个附件。
 - 删除证书 / 项目时由对应路由调用 purge_owner_attachments 一并清理附件记录与文件。
 """
 import os
 import re
+import shutil
 import uuid
 from pathlib import Path
 
@@ -54,7 +57,49 @@ def attach_root() -> Path:
 
 
 def folder_for(owner_type: str) -> Path:
+    """附件类别根目录（旧扁平目录，兼容保留）。"""
     return attach_root() / KIND_FOLDER[OWNER_KIND[owner_type]]
+
+
+def _safe_seg(value, fallback="", max_len=60) -> str:
+    """清洗用作文件夹名的单个路径段：去掉非法字符、首尾空格与点，限制长度。"""
+    s = str(value or "").strip()
+    s = re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", s)
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    if not s:
+        return fallback
+    s = s[:max_len].strip(" .")
+    return s or fallback
+
+
+def owner_rel_dir(conn, owner_type, owner_id) -> str:
+    """归属记录对应的附件子目录（相对「附件」目录，用 / 分隔）。
+
+    - project      → 合同/<项目编码-项目名称>
+    - cert_company → 证书/企业资料/<证书名称>
+    - cert_person  → 证书/人员证书/<姓名>/<证书名称>
+    """
+    if owner_type not in OWNER_KIND:
+        raise ValueError("附件归属类型不正确")
+    kind_folder = KIND_FOLDER[OWNER_KIND[owner_type]]
+    if owner_type == "project":
+        row = conn.execute("SELECT code, name FROM projects WHERE id=?", (owner_id,)).fetchone()
+        code = _safe_seg(row["code"] if row else "", "", 40)
+        name = _safe_seg(row["name"] if row else "", "", 60)
+        seg = f"{code}-{name}" if (code and name) else (code or name or "未命名项目")
+        return f"{kind_folder}/{_safe_seg(seg, '未命名项目', 100)}"
+    if owner_type == "cert_company":
+        row = conn.execute("SELECT name FROM cert_company WHERE id=?", (owner_id,)).fetchone()
+        cert_name = _safe_seg(row["name"] if row else "", "未命名证书", 60)
+        return f"{kind_folder}/企业资料/{cert_name}"
+    row = conn.execute("SELECT name, cert_type FROM cert_person WHERE id=?", (owner_id,)).fetchone()
+    person = _safe_seg(row["name"] if row else "", "未命名人员", 40)
+    cert_name = _safe_seg(row["cert_type"] if row else "", "未分类证书", 60)
+    return f"{kind_folder}/人员证书/{person}/{cert_name}"
+
+
+def _dir_path(rel_dir: str) -> Path:
+    return attach_root().joinpath(*[seg for seg in rel_dir.split("/") if seg])
 
 
 def _owner_row(conn, owner_type, owner_id):
@@ -151,13 +196,65 @@ def purge_owner_attachments(conn, owner_type, owner_ids):
     return paths
 
 
+def _prune_empty_dirs(start: Path, root: Path):
+    """删除文件后向上清理空的子文件夹（只删到附件根目录为止）。"""
+    try:
+        cur = start.resolve()
+        root = root.resolve()
+        cur.relative_to(root)
+    except (OSError, ValueError):
+        return
+    while cur != root:
+        try:
+            cur.rmdir()
+        except OSError:
+            break
+        cur = cur.parent
+
+
 def remove_files(paths):
-    """删除物理文件（忽略不存在的文件）。"""
+    """删除物理文件（忽略不存在的文件），并清理因此变空的子文件夹。"""
+    root = attach_root()
     for p in paths or []:
         try:
-            os.remove(str(p))
+            pp = Path(p).resolve()
+            os.remove(str(pp))
         except OSError:
-            pass
+            continue
+        _prune_empty_dirs(pp.parent, root)
+
+
+def _relocate_legacy_files(conn, owner_type, owner_id, rel_dir: str, folder: Path):
+    """旧版扁平存放在 附件/证书/ 或 附件/合同/ 的该记录附件，顺带移动到新的业务子目录。"""
+    rows = conn.execute(
+        "SELECT id, stored_name, rel_path FROM attachments WHERE owner_type=? AND owner_id=? ORDER BY id",
+        (owner_type, owner_id),
+    ).fetchall()
+    root = attach_root()
+    for r in rows:
+        rp = (r["rel_path"] or "").replace("\\", "/")
+        if rp.startswith(rel_dir + "/"):
+            continue
+        stored = r["stored_name"] or os.path.basename(rp)
+        if not stored:
+            continue
+        src = (attach_root() / rp).resolve()
+        try:
+            src.relative_to(root.resolve())
+        except ValueError:
+            continue
+        dst = folder / stored
+        new_rel = f"{rel_dir}/{stored}"
+        try:
+            if src.is_file():
+                if dst.exists():
+                    continue
+                folder.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+                _prune_empty_dirs(src.parent, root)
+            conn.execute("UPDATE attachments SET rel_path=?, stored_name=? WHERE id=?", (new_rel, stored, r["id"]))
+        except OSError:
+            continue
 
 
 def _resolve_file(conn, aid):
@@ -192,6 +289,7 @@ def api_attachments_list():
     with db_session() as conn:
         if not _owner_row(conn, owner_type, owner_id):
             raise ValueError("记录不存在或已删除")
+        rel_dir = owner_rel_dir(conn, owner_type, owner_id)
         rows = conn.execute(
             "SELECT * FROM attachments WHERE owner_type=? AND owner_id=? ORDER BY id",
             (owner_type, owner_id),
@@ -201,7 +299,7 @@ def api_attachments_list():
         ok=True, attachments=items, owner_type=owner_type, owner_id=owner_id,
         max_per_owner=MAX_PER_OWNER, max_file_mb=MAX_FILE_BYTES // (1024 * 1024),
         allowed_ext=[e.lstrip(".") for e in ALLOWED_EXTS],
-        folder="/".join(["附件", KIND_FOLDER[OWNER_KIND[owner_type]]]),
+        folder="/".join(["附件"] + rel_dir.split("/")),
     )
 
 
@@ -232,9 +330,8 @@ def api_attachment_upload():
         staged.append((orig, ext, data))
 
     kind = OWNER_KIND[owner_type]
-    folder = folder_for(owner_type)
-    rel_dir = KIND_FOLDER[kind]
     written = []
+    rel_dir = ""
     try:
         with db_session() as conn:
             owner = _owner_row(conn, owner_type, owner_id)
@@ -251,7 +348,11 @@ def api_attachment_upload():
             user = current_user_row(conn)
             uploaded_by = (user["username"] if user else "") or ""
             company_id = int(owner["company_id"] or 0) if owner["company_id"] is not None else 0
+            # 按业务归类到子目录：合同/<项目编码-项目名称>、证书/企业资料/<证书名称>、证书/人员证书/<姓名>/<证书名称>
+            rel_dir = owner_rel_dir(conn, owner_type, owner_id)
+            folder = _dir_path(rel_dir)
             folder.mkdir(parents=True, exist_ok=True)
+            _relocate_legacy_files(conn, owner_type, owner_id, rel_dir, folder)
             ts = now_str()
             ids = []
             for orig, ext, data in staged:
@@ -270,9 +371,12 @@ def api_attachment_upload():
             rows = conn.execute(f"SELECT * FROM attachments WHERE id IN ({ph}) ORDER BY id", ids).fetchall()
             items = [public_attachment(r) for r in rows]
     except Exception:
-        remove_files(written)
+        if written:
+            remove_files(written)
+        if rel_dir:
+            _prune_empty_dirs(_dir_path(rel_dir), attach_root())
         raise
-    return jsonify(ok=True, attachments=items, count=len(items), folder="/".join(["附件", rel_dir]))
+    return jsonify(ok=True, attachments=items, count=len(items), folder="/".join(["附件"] + rel_dir.split("/")))
 
 
 @bp.get("/api/attachments/<int:aid>/view")

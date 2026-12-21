@@ -1,4 +1,4 @@
-/* 模块二 / 三：项目编码库、发票查询统计（PDF 识别入库、手工登记、项目归属、候选收款流水勾选、手动录入收款） */
+/* 模块二 / 三：项目编码库、发票查询统计（PDF 识别入库、手工登记、项目归属、项目归属、项目回款只读展示） */
 (function () {
   'use strict';
   const { api, esc, fmtNum, toast, ico, qs, loadingHtml, emptyHtml, noticeHtml, rangeFieldHtml, quickRangeHtml, bindRange,
@@ -58,7 +58,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">03</span>项目编码库</div>` +
-      `<div class="page-desc">按项目编码表直接导入。项目编码用于销售发票的工程编号、报销登记以及回款统计；<b>同一账户下的所有公司共用同一份项目编码库</b>，任一公司新增、导入或修改后，其他公司立即可见可用；在销售发票中勾选项目编码后会自动带出工程名称。项目编码表按 <b>AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数</b>顺序排列；各模块选择项目编码的下拉框均可输入编码或名称模糊搜索。每个项目可在操作列「合同」中上传<b>合同扫描件</b>（存放于 data/附件/合同，Docker / NAS 为 /data/附件/合同），支持预览、下载。</div></div>` +
+      `<div class="page-desc">按项目编码表直接导入。项目编码用于销售发票的工程编号、报销登记以及回款统计；<b>同一账户下的所有公司共用同一份项目编码库</b>，任一公司新增、导入或修改后，其他公司立即可见可用；在销售发票中勾选项目编码后会自动带出工程名称。项目编码表按 <b>AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数</b>顺序排列；各模块选择项目编码的下拉框均可输入编码或名称模糊搜索。每个项目可在操作列「合同」中上传<b>合同扫描件</b>（按项目存放于 data/附件/合同/[项目编码-项目名称] 子文件夹，Docker / NAS 为 /data/附件/合同/[项目编码-项目名称]），支持预览、下载。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn" type="button" data-act="import">${ico('upload')}导入项目编码表</button>` +
       `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增项目</button>` +
@@ -357,7 +357,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">04</span>发票查询统计</div>` +
-      `<div class="page-desc">导入进项成本发票与销售发票，支持 PDF 电子发票自动识别、税务局导出 Excel（全量发票查询导出结果）与原有发票台账 Excel 导入。销售发票可勾选项目编码自动带出工程名称、勾选有无合同；销售发票列表不再显示已收金额与收款状态，项目回款情况请到“项目回款统计”查看（已收金额按购买方单位名称与流水交易方自动匹配统计）。</div></div>` +
+      `<div class="page-desc">导入进项成本发票与销售发票，支持 PDF 电子发票自动识别、税务局导出 Excel（全量发票查询导出结果）与原有发票台账 Excel 导入。销售发票可勾选项目编码自动带出工程名称、勾选有无合同；销售发票列表不显示已收金额与收款状态；回款流水对应到<b>项目</b>、不再对应到单张发票，项目回款情况请到“项目回款统计”查看与维护（详情抽屉只读展示所属项目的回款记录）。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn" type="button" data-act="pdf">${ico('receipt')}识别发票 PDF</button>` +
       `<button class="btn" type="button" data-act="excel">${ico('upload')}导入发票 Excel</button>` +
@@ -525,7 +525,7 @@
         title: '删除发票',
         danger: true,
         okText: '确认删除',
-        text: `确定删除${label}（${esc(rec.buyer || rec.seller)}，¥${fmtNum(isOut ? rec.amount : rec.amount_total)}）吗？<br>${isOut ? '该发票下已确认的收款记录也会一并删除，对应流水会重新变为可关联状态。' : '删除后供应商库中该单位的发票统计会相应减少。'}`,
+        text: `确定删除${label}（${esc(rec.buyer || rec.seller)}，¥${fmtNum(isOut ? rec.amount : rec.amount_total)}）吗？<br>${isOut ? '回款按项目归属统计，删除发票不会删除项目回款记录。' : '删除后供应商库中该单位的发票统计会相应减少。'}`,
         onOk: async () => {
           await api(`/api/invoices/${isOut ? 'out' : 'in'}/${rec.id}`, { method: 'DELETE' });
           toast('发票已删除', 'ok');
@@ -578,8 +578,8 @@
       await App.doubleConfirmDelete({
         title: `批量删除 ${selected.length} 张${label}`,
         text: `确定删除所选的 <b>${selected.length}</b> 张${label}（合计 ¥${fmtNum(total)}）吗？` +
-          (isOut ? '<br>这些发票下已确认的收款记录也会一并删除，对应流水会重新变为可关联状态。' : '<br>删除后供应商库中相关单位的发票统计会相应减少。'),
-        secondText: `再次确认：将永久删除这 ${selected.length} 张${label}及其关联收款记录，删除后无法恢复。`,
+          (isOut ? '<br>回款按项目归属统计，删除发票不会删除项目回款记录。' : '<br>删除后供应商库中相关单位的发票统计会相应减少。'),
+        secondText: `再次确认：将永久删除这 ${selected.length} 张${label}，删除后无法恢复。`,
         box,
         confirmLabel: `我已知晓，删除 ${selected.length} 张`,
         onConfirm: async () => {
@@ -628,7 +628,7 @@
       if (dups.length) {
         html += noticeHtml('warn', `以下 ${dups.length} 张发票号码已存在，已默认不勾选（如需更新信息，可到列表中编辑原发票）：` + dups.map((f) => `<br>· ${esc(f.invoice_no)}（${esc(f.filename)}）`).join(''));
       }
-      html += noticeHtml('info', '识别结果可直接在表格中修改，确认无误后点击“识别入库所选”。入库后销售发票还需在详情中勾选项目编码与补充收款信息。');
+      html += noticeHtml('info', '识别结果可直接在表格中修改，确认无误后点击“识别入库所选”。入库后销售发票还需在详情中勾选项目编码（回款按项目归属，在“项目回款统计”中维护）。');
       html += `<div class="preview-cap"><span>共识别 ${oks.length} 张（勾选需要入库的发票，可直接修改字段）</span></div>`;
       if (isOut) {
         html +=
@@ -702,7 +702,7 @@
         btn.innerHTML = '<span class="spinner sm"></span>正在入库…';
         try {
           const r = await api('/api/invoices/commit', { method: 'POST', body: { kind, company_id: App.state.companyId, items: picked } });
-          toast(`入库完成：新增 ${r.inserted} 张${r.receipts_added ? `，含到账收款 ${r.receipts_added} 笔` : ''}${r.skipped ? `，跳过重复 ${r.skipped} 张` : ''}${(r.errors && r.errors.length) ? `，失败 ${r.errors.length} 张` : ''}`, 'ok');
+          toast(`入库完成：新增 ${r.inserted} 张${r.receipts_added ? `，含回款记录 ${r.receipts_added} 笔` : ''}${r.skipped ? `，跳过重复 ${r.skipped} 张` : ''}${(r.errors && r.errors.length) ? `，失败 ${r.errors.length} 张` : ''}`, 'ok');
           if (r.errors && r.errors.length) console.warn('发票入库失败项', r.errors);
           m.close();
           await loadInvoices(container, false);
@@ -778,7 +778,7 @@
       if (fails.length) {
         html += noticeHtml('danger', `以下 ${fails.length} 个文件识别失败（不影响其他文件）：` + fails.map((f) => `<br>· ${esc(f.filename)}：${esc(f.error || '识别失败')}`).join(''));
       }
-      html += noticeHtml('info', '已按购方/销方与本公司名称自动判断进项或销项，可在“归类”列逐张修改；发票号码已存在（或本次导入中重复）的默认不勾选。日期、号码、单位、金额等字段均可直接编辑；销售台账中的工程编号、工程名称、有无合同会一并入库，到账/收款行会自动记为对应发票的收款记录。确认后点击“识别入库所选”。');
+      html += noticeHtml('info', '已按购方/销方与本公司名称自动判断进项或销项，可在“归类”列逐张修改；发票号码已存在（或本次导入中重复）的默认不勾选。日期、号码、单位、金额等字段均可直接编辑；销售台账中的工程编号、工程名称、有无合同会一并入库，到账/收款行会自动登记为对应项目的回款记录（手工录入，回款按项目归属）。确认后点击“识别入库所选”。');
       html += `<div class="row between mb-8"><div class="small muted">共选择 <b>${files.length}</b> 个文件，识别 <b>${items.length}</b> 张发票</div><button class="btn xs" type="button" data-repick>${ico('refresh')}重新选择</button></div>`;
       html += `<div class="import-meta" style="display:block">` +
         files.map((f) => {
@@ -915,7 +915,7 @@
         btn.innerHTML = '<span class="spinner sm"></span>正在入库…';
         try {
           const r = await api('/api/invoices/commit', { method: 'POST', body: { kind, company_id: App.state.companyId, items: picked } });
-          toast(`入库完成：新增 ${r.inserted} 张${r.receipts_added ? `，含到账收款 ${r.receipts_added} 笔` : ''}${r.skipped ? `，跳过重复 ${r.skipped} 张` : ''}${(r.errors && r.errors.length) ? `，失败 ${r.errors.length} 张` : ''}`, 'ok');
+          toast(`入库完成：新增 ${r.inserted} 张${r.receipts_added ? `，含回款记录 ${r.receipts_added} 笔` : ''}${r.skipped ? `，跳过重复 ${r.skipped} 张` : ''}${(r.errors && r.errors.length) ? `，失败 ${r.errors.length} 张` : ''}`, 'ok');
           if (r.errors && r.errors.length) {
             console.warn('发票入库失败项', r.errors);
             toast(`部分发票未入库：${r.errors[0].invoice_no || ''} ${r.errors[0].error || ''}`, 'err');
@@ -1107,7 +1107,7 @@
     });
   }
 
-  // ---------------------------------------------------------------- 销售发票详情抽屉（项目归属 + 收款）
+  // ---------------------------------------------------------------- 销售发票详情抽屉（项目归属 + 项目回款只读）
   function openInvoiceDrawer(container, iid) {
     const dr = openDrawer({
       title: '销售发票详情', sub: '', wide: true, html: loadingHtml('正在加载发票详情…'),
@@ -1123,16 +1123,18 @@
 
     function renderDetail(d) {
       const invv = d.invoice;
-      const receipts = d.receipts || [];
-      const cands = d.candidates || [];
-      const outstanding = Math.max(Number(invv.outstanding || 0), 0);
+      const receipts = d.receipts || d.project_receipts || [];
+      const psum = d.project_summary || {};
+      const srcLabel = { auto: '自动关联', flow: '手动关联', manual: '手工录入' };
       dr.setTitle(`发票 <span class="mono">${esc(invv.invoice_no)}</span>`, `${esc(invv.buyer)} · 开票日期 ${esc(invv.date)} · ${esc(invv.invoice_kind || '')}`);
+      const projCode = (invv.project_code || '').trim();
+      const projName = invv.project_display_name || psum.project_name || invv.project_name || '';
       let html = '';
       html +=
         `<div class="detail-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:14px">` +
         `<div><div class="k" style="font-size:11.5px;color:var(--faint)">开票金额</div><div class="v money" style="font-family:var(--num);font-size:19px;font-weight:700">¥${fmtNum(invv.amount)}</div></div>` +
-        `<div><div class="k" style="font-size:11.5px;color:var(--faint)">已收金额</div><div class="v money" style="font-family:var(--num);font-size:19px;font-weight:700;color:#12756a">¥${fmtNum(invv.paid_amount)}</div><div class="small muted">${receipts.length} 笔收款</div></div>` +
-        `<div><div class="k" style="font-size:11.5px;color:var(--faint)">未收金额</div><div class="v money" style="font-family:var(--num);font-size:19px;font-weight:700;color:${outstanding > 0 ? 'var(--red)' : 'var(--faint)'}">¥${fmtNum(outstanding)}</div></div>` +
+        `<div><div class="k" style="font-size:11.5px;color:var(--faint)">所属项目已收金额</div><div class="v money" style="font-family:var(--num);font-size:19px;font-weight:700;color:#12756a">¥${fmtNum(invv.paid_amount)}</div><div class="small muted">项目回款合计 · ${receipts.length} 笔</div></div>` +
+        `<div><div class="k" style="font-size:11.5px;color:var(--faint)">开票金额 − 项目已收</div><div class="v money" style="font-family:var(--num);font-size:19px;font-weight:700;color:${Number(invv.outstanding || 0) > 0.005 ? 'var(--red)' : '#12756a'}">¥${fmtNum(invv.outstanding)}</div><div class="small muted">项目回款不按单张发票拆分 / 封顶</div></div>` +
         `</div>`;
       html +=
         `<div class="detail-grid" style="background:var(--panel-2);border:1px solid var(--line-2);border-radius:12px;padding:12px 14px">` +
@@ -1158,125 +1160,54 @@
         `<button class="btn primary" type="button" data-save-proj>保存项目归属</button>` +
         `</div>`;
 
-      // 收款记录
-      html += `<div class="mini-title"><span>收款记录</span><span class="badge ${receipts.length ? 'green' : 'outline'}">${receipts.length} 笔 · 合计 ¥${fmtNum(invv.paid_amount)}</span><span class="line"></span></div>`;
-      if (!receipts.length) {
-        html += `<div class="notice info" style="margin-bottom:0">${ico('info')}<div>还没有确认收款。可在下方“自动匹配的收款流水”中勾选对应的收入流水，或手动录入收款信息。</div></div>`;
-      } else {
-        html += `<div class="rec-list">` + receipts.map((r) =>
-          `<div class="rec-item">` +
-          `<div class="rec-date">${esc(r.receipt_date)}</div>` +
-          `<div class="rec-main">` +
-          `<div class="t">${r.flow_id ? `<span class="badge blue">流水关联</span> ${esc(r.flow_counterparty || '')}` : '<span class="badge gold">手动录入</span> ' + (esc(r.note) || '手动确认收款')}</div>` +
-          `<div class="s">${r.flow_id ? `${esc(r.account_label || '')} · 明细：${esc(r.flow_detail || '—')}` : '无关联流水，仅登记收款日期与金额'}</div>` +
-          `</div>` +
-          `<div class="rec-amt">+¥${fmtNum(r.amount)}</div>` +
-          `<button class="rec-del" type="button" data-del-rec="${r.id}" title="删除这条收款记录">${ico('trash')}</button>` +
-          `</div>`
-        ).join('') + `</div>`;
+      // 项目回款（只读）
+      html += `<div class="mini-title"><span>项目回款（按项目归属）</span><span class="badge ${receipts.length ? 'green' : 'outline'}">${projCode ? esc(projCode) : '未分配项目'} · ${receipts.length} 笔 · 合计 ¥${fmtNum(invv.paid_amount)}</span><span class="line"></span></div>`;
+      html += `<div class="notice info" style="margin-bottom:10px">${ico('info')}<div>回款流水对应到<b>项目</b>，不再对应到单张发票。以下为所属项目${projCode ? `「<b class="mono">${esc(projCode)}</b>${projName ? ` ${esc(projName)}` : ''}」` : '「未分配项目」'}的全部回款记录（只读）；如需关联流水、手动录入回款或取消关联，请到<b>“项目回款统计”</b>中打开该项目的回款明细操作。</div></div>`;
+      if (!projCode) {
+        html += `<div class="notice warn" style="margin-bottom:10px">${ico('alert')}<div>该发票尚未填写项目编码，回款会统一统计在“未分配项目”下；建议先在上方设置项目归属并保存。</div></div>`;
       }
-
-      // 手动录入
-      html +=
-        `<div class="mini-title"><span>手动录入收款</span><span class="line"></span><span class="small muted">购买方名称与流水交易方不一致、或分批收款时使用</span></div>` +
-        `<div class="row" style="align-items:flex-end;gap:8px">` +
-        `<div class="field" style="flex:0 0 136px"><label>收款日期</label><input type="date" class="input sm" data-m="date" value="${todayStr()}"></div>` +
-        `<div class="field" style="flex:0 0 118px"><label>收款金额</label><input type="number" step="0.01" min="0" class="input sm" data-m="amount" value="${outstanding > 0 ? outstanding : ''}" placeholder="0.00"></div>` +
-        `<div class="field flex1"><label>备注</label><input class="input sm" data-m="note" placeholder="例如：由XX公司代付 / 首付款"></div>` +
-        `<button class="btn soft" type="button" data-add-manual>${ico('plus')}录入收款</button>` +
-        `</div>`;
-
-      // 候选流水
-      html += `<div class="mini-title"><span>自动匹配的收款流水</span><span class="badge ${cands.length ? 'income' : 'outline'}">${cands.length} 笔</span><span class="line"></span><span class="small muted">交易方名称 = 购买方单位名称的收入流水</span></div>`;
-      if (!cands.length) {
-        html += `<div class="notice info" style="margin-bottom:0">${ico('info')}<div>没有找到交易方名称与本发票购买方（${esc(invv.buyer)}）一致的收入流水。可能原因：购买方名称与流水交易方名称写法不同，或款项尚未进入流水表。可在上方手动录入收款，或先到“流水表”核对交易方名称。</div></div>`;
+      if (!receipts.length) {
+        html += `<div class="notice info" style="margin-bottom:0">${ico('info')}<div>所属项目暂无回款记录。</div></div>`;
       } else {
-        html +=
-          `<div class="mini-table"><div class="table-wrap"><table class="tbl">` +
-          `<thead><tr><th style="width:34px"></th><th>日期</th><th>账户</th><th>交易方名称</th><th class="num">收入金额</th><th>明细</th><th>状态</th></tr></thead><tbody>` +
-          cands.map((c) => {
-            const other = c.linked_invoice_id && !c.linked_this;
-            return (
-              `<tr>` +
-              `<td><input type="checkbox" data-cand="${c.id}" ${c.linked_this ? 'checked' : ''} ${other ? 'disabled' : ''}></td>` +
-              `<td class="mono nowrap">${esc(c.date)}</td>` +
-              `<td class="nowrap small">${esc(c.bank_name || '')}${c.account_name ? ' · ' + esc(c.account_name) : ''}</td>` +
-              `<td class="wrap small">${esc(c.counterparty)}</td>` +
-              `<td class="num income">${fmtNum(c.income)}</td>` +
-              `<td class="wrap small muted"><div class="cell-2line" title="${esc(c.detail)}">${esc(c.detail) || '—'}</div></td>` +
-              `<td class="nowrap">${c.linked_this ? '<span class="badge green">已关联本发票</span>' : (other ? '<span class="badge gold">已关联其他发票</span>' : '<span class="badge outline">可勾选</span>')}</td>` +
-              `</tr>`
-            );
-          }).join('') +
-          `</tbody></table></div></div>` +
-          `<div class="row end mt-12" style="align-items:center"><span class="small muted flex1">勾选表示把该笔流水确认为本发票的收款；取消勾选后保存则取消关联。已关联其他发票的流水不能重复关联。</span><button class="btn primary" type="button" data-save-sync>${ico('link')}保存勾选的收款流水</button></div>`;
+        html += `<div class="rec-list">` + receipts.map((r) => {
+          const src = r.source || 'manual';
+          const cross = !!r.cross_company;
+          const badge = src === 'auto' ? '<span class="badge outline">自动关联</span>' : (src === 'flow' ? '<span class="badge blue">手动关联</span>' : '<span class="badge gold">手工录入</span>');
+          const title = src === 'manual' ? (esc(r.note) || '手工录入回款') : esc(r.counterparty || r.flow_counterparty || '');
+          const sub = src === 'manual'
+            ? '无关联流水，仅登记收款日期与金额'
+            : `${cross ? `<span class="badge gold">跨公司</span> ` : ''}${esc(r.account_label || '')} · 明细：${esc(r.detail || r.flow_detail || '—')}${r.type ? ` · ${esc(r.type)}` : ''}`;
+          return (
+            `<div class="rec-item">` +
+            `<div class="rec-date">${esc(r.receipt_date || '')}</div>` +
+            `<div class="rec-main">` +
+            `<div class="t">${badge} ${title}</div>` +
+            `<div class="s">${sub}</div>` +
+            `</div>` +
+            `<div class="rec-amt">+¥${fmtNum(r.amount)}</div>` +
+            `</div>`
+          );
+        }).join('') + `</div>`;
       }
 
       dr.setBody(html);
 
       // 事件：项目归属
       const projSel = dr.body.querySelector('[data-d="project_code"]');
-      const projName = dr.body.querySelector('[data-d="project_name"]');
+      const projNameInput = dr.body.querySelector('[data-d="project_name"]');
       projSel.addEventListener('change', () => {
         const p = inv.projects.find((x) => x.code === projSel.value);
-        projName.value = p ? p.name : '';
+        projNameInput.value = p ? p.name : '';
       });
       dr.body.querySelector('[data-save-proj]').addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;
         try {
-          await api('/api/invoices/out/' + iid, { method: 'PUT', body: { project_code: projSel.value, project_name: projName.value.trim(), has_contract: dr.body.querySelector('[data-d="has_contract"]').checked ? 1 : 0 } });
+          await api('/api/invoices/out/' + iid, { method: 'PUT', body: { project_code: projSel.value, project_name: projNameInput.value.trim(), has_contract: dr.body.querySelector('[data-d="has_contract"]').checked ? 1 : 0 } });
           toast('项目归属已保存', 'ok');
           await loadDetail();
           await loadInvoices(container, false);
         } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
-      });
-
-      // 事件：删除收款
-      dr.body.querySelectorAll('[data-del-rec]').forEach((btn) => btn.addEventListener('click', () => {
-        const r = receipts.find((x) => x.id === Number(btn.dataset.delRec));
-        if (!r) return;
-        confirm({
-          title: '删除收款记录', danger: true, okText: '确认删除',
-          text: `确定删除 ${esc(r.receipt_date)} 的收款记录（¥${fmtNum(r.amount)}）吗？${r.flow_id ? '<br>删除后该流水会变为可重新关联状态，可再次勾选确认。' : ''}`,
-          onOk: async () => {
-            const res = await api('/api/receipts/' + r.id, { method: 'DELETE' });
-            toast('已删除收款记录', 'ok');
-            detail = res; renderDetail(res);
-            await loadInvoices(container, false);
-          },
-        });
-      }));
-
-      // 事件：手动录入
-      dr.body.querySelector('[data-add-manual]').addEventListener('click', async (e) => {
-        const btn = e.currentTarget;
-        const rdate = dr.body.querySelector('[data-m="date"]').value;
-        const amt = Number(dr.body.querySelector('[data-m="amount"]').value || 0);
-        const note = dr.body.querySelector('[data-m="note"]').value.trim();
-        if (!rdate) { toast('请选择收款日期', 'warn'); return; }
-        if (amt <= 0) { toast('收款金额必须大于 0', 'warn'); return; }
-        btn.disabled = true;
-        try {
-          const res = await api(`/api/invoices/out/${iid}/receipts/manual`, { method: 'POST', body: { receipt_date: rdate, amount: amt, note } });
-          toast(`已录入收款 ¥${fmtNum(amt)}`, 'ok');
-          detail = res; renderDetail(res);
-          await loadInvoices(container, false);
-        } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
-      });
-
-      // 事件：保存勾选收款
-      const saveSync = dr.body.querySelector('[data-save-sync]');
-      if (saveSync) saveSync.addEventListener('click', async () => {
-        const ids = [];
-        dr.body.querySelectorAll('[data-cand]').forEach((cb) => { if (cb.checked && !cb.disabled) ids.push(Number(cb.dataset.cand)); });
-        saveSync.disabled = true;
-        try {
-          const res = await api(`/api/invoices/out/${iid}/receipts/sync`, { method: 'POST', body: { flow_ids: ids } });
-          toast(ids.length ? `已确认 ${ids.length} 笔流水为收款，累计已收 ¥${fmtNum(res.invoice.paid_amount)}` : '已取消勾选的收款关联', 'ok');
-          detail = res; renderDetail(res);
-          await loadInvoices(container, false);
-        } catch (err) { toast(err.message, 'err'); saveSync.disabled = false; }
       });
     }
 

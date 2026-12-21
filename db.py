@@ -506,6 +506,34 @@ CREATE TABLE IF NOT EXISTS attachments (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_owner ON attachments(owner_type, owner_id);
+
+-- v1.3.5：项目级回款（回款流水不再对应到发票，改为对应到项目）
+--   flow_id 为空：手工录入回款（source='manual'）；flow_id 非空：手动关联的收入流水（source='flow'）
+--   自动匹配（购买方名称一致）由系统实时计算，不落库。
+CREATE TABLE IF NOT EXISTS project_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    project_code TEXT NOT NULL DEFAULT '',
+    flow_id INTEGER REFERENCES transactions(id) ON DELETE CASCADE,
+    receipt_date TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'flow',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_proj_rc_company_code ON project_receipts(company_id, project_code);
+CREATE INDEX IF NOT EXISTS idx_proj_rc_flow ON project_receipts(flow_id);
+
+-- 项目回款：被手动取消的自动关联流水（整笔退出自动匹配，可手动关联到项目恢复）
+CREATE TABLE IF NOT EXISTS project_flow_ignores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    flow_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    project_code TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(company_id, flow_id)
+);
+CREATE INDEX IF NOT EXISTS idx_proj_ignore_flow ON project_flow_ignores(company_id, flow_id);
 """
 
 
@@ -616,10 +644,64 @@ def cleanup_placeholder_invoices(conn: sqlite3.Connection):
     conn.execute(f"DELETE FROM invoices_in WHERE TRIM(COALESCE(invoice_no,'')) IN ({ph})", _INVOICE_PLACEHOLDER_NOS)
 
 
+def migrate_project_collections(conn: sqlite3.Connection):
+    """v1.3.5：回款由“对应发票”改为“对应项目”。
+
+    - 旧版按发票记录的 receipts 按发票所属项目编码迁移为 project_receipts
+      （flow_id 非空 → source='flow' 手动关联流水；否则 source='manual' 手工录入）；
+    - 旧版 collection_flow_ignores 按发票项目编码迁移为 project_flow_ignores；
+    - 通过 app_meta 标记只执行一次；旧表保留只读，不再写入。
+    """
+    try:
+        done = conn.execute("SELECT value FROM app_meta WHERE key='project_receipts_migrated_v135'").fetchone()
+    except sqlite3.OperationalError:
+        done = None
+    if done:
+        return
+    try:
+        old_rows = conn.execute(
+            """SELECT r.company_id, COALESCE(i.project_code, '') AS project_code, r.flow_id, r.receipt_date,
+                      r.amount, r.note, r.created_at
+               FROM receipts r JOIN invoices_out i ON i.id = r.invoice_id
+               ORDER BY r.id"""
+        ).fetchall()
+    except sqlite3.OperationalError:
+        old_rows = []
+    for r in old_rows:
+        if r["flow_id"] and conn.execute(
+            "SELECT 1 FROM project_receipts WHERE flow_id=?", (r["flow_id"],)
+        ).fetchone():
+            continue
+        source = "flow" if r["flow_id"] else "manual"
+        conn.execute(
+            """INSERT INTO project_receipts(company_id, project_code, flow_id, receipt_date, amount, source, note, created_at)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (r["company_id"], r["project_code"] or "", r["flow_id"], r["receipt_date"] or "",
+             round(float(r["amount"] or 0), 2), source, r["note"] or "", r["created_at"] or now_str()),
+        )
+    try:
+        ign_rows = conn.execute(
+            """SELECT g.company_id, g.flow_id, COALESCE(i.project_code, '') AS project_code, g.created_at
+               FROM collection_flow_ignores g LEFT JOIN invoices_out i ON i.id = g.invoice_id
+               ORDER BY g.id"""
+        ).fetchall()
+    except sqlite3.OperationalError:
+        ign_rows = []
+    for r in ign_rows:
+        conn.execute(
+            "INSERT OR IGNORE INTO project_flow_ignores(company_id, flow_id, project_code, created_at) VALUES (?,?,?,?)",
+            (r["company_id"], r["flow_id"], r["project_code"] or "", r["created_at"] or now_str()),
+        )
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta(key, value) VALUES ('project_receipts_migrated_v135', ?)", (now_str(),)
+    )
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
     cleanup_placeholder_invoices(conn)
+    migrate_project_collections(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

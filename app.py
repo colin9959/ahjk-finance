@@ -70,7 +70,7 @@ app.register_blueprint(general_bp)
 app.register_blueprint(backup_bp)
 app.register_blueprint(attachments_bp)
 
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 
 
 @app.get("/")

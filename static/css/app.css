@@ -1098,3 +1098,33 @@ a.dept-stat:hover {
   .att-ops { width: 100%; justify-content: flex-start; }
   .att-preview.pdf { height: 66vh; }
 }
+
+/* v1.3.5：供应商对账 / 项目回款明细（模板并排版式）、可排序表头、合作项目结算差额 */
+.tbl th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+.tbl th.sortable .sort-label { border-bottom: 1px dashed transparent; }
+.tbl th.sortable:hover .sort-label { border-bottom-color: var(--faint); }
+.tbl th.sortable .sort-ico { display: inline-block; margin-left: 3px; font-size: 10px; color: var(--faint); vertical-align: 1px; }
+.tbl th.sortable.active { color: var(--brand-ink); }
+.tbl th.sortable.active .sort-ico { color: var(--brand); }
+
+.tbl td.diff-pos, .diff-pos { color: #b5432f; font-weight: 700; }
+.stat-card .value.diff-pos { color: #b5432f; font-weight: 700; }
+
+.recon-cols { display: grid; grid-template-columns: minmax(0, 32fr) minmax(0, 68fr); gap: 14px; align-items: start; margin-top: 12px; }
+.recon-cols.recon-cols-collection { grid-template-columns: minmax(0, 34fr) minmax(0, 66fr); }
+.recon-col { border: 1px solid var(--line); border-radius: 11px; overflow: hidden; background: var(--panel); min-width: 0; }
+.recon-title { display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-size: 13px; font-weight: 600; color: var(--ink); background: #e9f1ee; border-bottom: 1px solid var(--line); }
+.recon-col .table-wrap { border: 0; border-radius: 0; }
+.recon-tbl thead th { padding: 7px 7px; font-size: 11.5px; background: #f1f6f4; color: var(--ink-2); letter-spacing: 0; }
+.recon-tbl tbody td { padding: 7px 7px; font-size: 12px; }
+.recon-tbl thead th:first-child, .recon-tbl tbody td:first-child { padding-left: 10px; }
+.recon-tbl tbody td.wrap { min-width: 0; max-width: none; word-break: break-word; }
+.recon-tbl tbody td.small { word-break: break-word; }
+.recon-tbl .cell-2line { max-width: 110px; }
+.recon-tbl .btn.xs { height: 22px; padding: 0 6px; font-size: 11.5px; }
+.recon-tbl .badge { font-size: 11px; padding: 1px 6px; }
+.recon-head > div { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 11px; padding: 10px 14px; }
+
+@media (max-width: 980px) {
+  .recon-cols, .recon-cols.recon-cols-collection { grid-template-columns: 1fr; }
+}

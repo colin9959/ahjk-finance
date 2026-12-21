@@ -63,7 +63,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">业务部</span>合作项目结算</div>` +
-      `<div class="page-desc">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票识别导入或手动录入，<b>数据独立保存，不写入财务部发票查询统计</b>；可按项目编号查询，并导出与《合作项目结算》同版式的 Excel。</div></div>` +
+      `<div class="page-desc">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票识别导入或手动录入，<b>数据独立保存，不写入财务部发票查询统计</b>；可按项目编号查询，并导出与《合作项目结算》同版式的 Excel。列表中「进项税差额」「成本票差额」为正数时加粗标红，为负数时显示普通黑色。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn gold" type="button" data-act="export-all">${ico('download')}导出${state.query ? '当前查询' : '全部'}</button>` +
@@ -104,8 +104,8 @@
             `<td class="num">${fmtNum(s.invoice_total)}</td>` +
             `<td class="num">${fmtNum(s.invoice_tax_total)}</td>` +
             `<td class="num">${fmtNum(s.cost_total)}</td>` +
-            `<td class="num ${Number(s.input_tax_diff) < 0 ? 'expense' : ''}">${fmtNum(s.input_tax_diff)}</td>` +
-            `<td class="num ${Number(s.cost_diff) < 0 ? 'expense' : ''}">${fmtNum(s.cost_diff)}</td>` +
+            `<td class="num ${Number(s.input_tax_diff) > 0.005 ? 'diff-pos' : ''}">${fmtNum(s.input_tax_diff)}</td>` +
+            `<td class="num ${Number(s.cost_diff) > 0.005 ? 'diff-pos' : ''}">${fmtNum(s.cost_diff)}</td>` +
             `<td class="num">${fmtNum(s.receipt_total)}</td>` +
             `<td class="num">${fmtNum(s.payment_total)}</td>` +
             `<td class="small muted nowrap">${esc((r.updated_at || '').slice(0, 16))}</td>` +
@@ -250,8 +250,8 @@
       `<div class="card-body">${body}</div></div>`
     );
   }
-  function statCard(cls, label, value, sub) {
-    return `<div class="stat-card ${cls}"><div class="label">${label}</div><div class="value"><small>¥</small>${fmtNum(value)}</div><div class="sub">${sub}</div></div>`;
+  function statCard(cls, label, value, sub, valCls) {
+    return `<div class="stat-card ${cls}"><div class="label">${label}</div><div class="value ${valCls || ''}"><small>¥</small>${fmtNum(value)}</div><div class="sub">${sub}</div></div>`;
   }
 
   function paintDetail(container) {
@@ -279,8 +279,8 @@
       statCard('', '开票税额合计', s.invoice_tax_total, `预缴税款合计 ¥${fmtNum(s.prepay_total)}`) +
       statCard('expense', '成本发票含税金额', s.cost_total, `${counts.cost_invoices || 0} 张成本票`) +
       statCard('', '成本发票税额合计', s.cost_tax_total, '专票税额，普票记 “-” 不计入') +
-      statCard('net', '进项税差额', s.input_tax_diff, '开票税额 − 预缴 − 成本税额') +
-      statCard('net', '成本票差额', s.cost_diff, '开票含税 − 成本含税') +
+      statCard('net', '进项税差额', s.input_tax_diff, '开票税额 − 预缴 − 成本税额', Number(s.input_tax_diff) > 0.005 ? 'diff-pos' : '') +
+      statCard('net', '成本票差额', s.cost_diff, '开票含税 − 成本含税', Number(s.cost_diff) > 0.005 ? 'diff-pos' : '') +
       statCard('income', '回款合计', s.receipt_total, `${counts.receipts || 0} 笔回款`) +
       statCard('expense', '支付合计', s.payment_total, `${counts.payments || 0} 笔支付`) +
       statCard('balance', '收费情况合计', s.fee_total, `${counts.fees || 0} 笔收费`) +

@@ -21,10 +21,17 @@
   // ==========================================================================
   // 模块 05：供应商库
   // ==========================================================================
-  const pt = { filters: { date_from: '', date_to: '', q: '' }, data: null };
+  const PT_DEFAULT_SORT = { sort: 'invoice_amount', order: 'desc' };
+  const pt = { filters: { date_from: '', date_to: '', q: '', ...PT_DEFAULT_SORT }, data: null };
   let ptSeq = 0;
 
-  function ptReset() { pt.filters = { date_from: '', date_to: '', q: '' }; pt.data = null; }
+  function ptReset() { pt.filters = { date_from: '', date_to: '', q: '', ...PT_DEFAULT_SORT }; pt.data = null; }
+
+  function partySortTh(label, field) {
+    const active = pt.filters.sort === field;
+    const arrow = active ? (pt.filters.order === 'asc' ? '▲' : '▼') : '⇅';
+    return `<th class="num sortable${active ? ' active' : ''}" data-sort="${field}" title="点击按${label}排序（正序 / 倒序切换）"><span class="sort-label">${label}</span><span class="sort-ico">${arrow}</span></th>`;
+  }
 
   async function renderParties(container) {
     container.innerHTML = loadingHtml('正在加载供应商库…');
@@ -36,7 +43,7 @@
     const f = pt.filters;
     let res;
     try {
-      res = await api('/api/parties' + qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q }));
+      res = await api('/api/parties' + qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q, sort: f.sort, order: f.order }));
     } catch (e) { if (seq === ptSeq) App.renderError(container, e); return; }
     if (seq !== ptSeq) return;
     pt.data = res;
@@ -49,7 +56,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">05</span>供应商库</div>` +
-      `<div class="page-desc">由进项成本发票的销售方建立供应商库；单位名称与流水表“交易方名称”自动关联，点击“查流水”查看该单位的流水（自动过滤类型为“往来”“工程款”的记录），支持手动查询流水关联到供应商（手动查询不屏蔽流水类型）；已手动关联的记录可删除关联并查看关联建议，名称自动匹配的记录也可直接删除（删除后不再自动匹配，只能手动查询流水重新关联）；“欠款金额”= 进项发票金额 − 流水支出。有支出流水但没有对应进项发票的交易方，单列在“无发票交易方”一栏。</div></div>` +
+      `<div class="page-desc">由进项成本发票的销售方建立供应商库；单位名称与流水表“交易方名称”自动关联，点击“对账”查看该单位的进项成本发票明细与流水记录（流水自动过滤类型为“往来”“工程款”的记录），支持手动查询流水关联到供应商（手动查询不屏蔽流水类型）；已手动关联的记录可取消关联并查看关联建议，名称自动匹配的记录也可直接取消关联（取消后不再自动匹配，只能手动查询流水重新关联）；“欠款金额”= 进项发票金额 − 流水支出 + 流水收入。表头「进项发票金额」「流水支出」「欠款金额」可点击切换正序 / 倒序排序。有支出流水但没有对应进项发票的交易方，单列在“无发票交易方”一栏。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button></div>` +
       `</div>` +
       `<div class="toolbar" id="pt-filters">` +
@@ -61,7 +68,7 @@
       `<div id="pt-dyn"></div>`;
 
     container.querySelector('[data-act="export"]').addEventListener('click', () => {
-      const q = qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q });
+      const q = qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q, sort: f.sort, order: f.order });
       App.download('/api/export/parties' + q).catch((e) => toast(e.message, 'err'));
     });
     bindRange(container, pt.filters, () => { App.pagerReset('parties'); App.pagerReset('parties-noinv'); loadParties(container, false); });
@@ -69,7 +76,7 @@
     qInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pt.filters.q = qInput.value.trim(); App.pagerReset('parties'); App.pagerReset('parties-noinv'); loadParties(container, false); } });
     qInput.addEventListener('input', debounce(() => { pt.filters.q = qInput.value.trim(); App.pagerReset('parties'); App.pagerReset('parties-noinv'); loadParties(container, false); }, 400));
     container.querySelector('[data-act="query"]').addEventListener('click', () => { pt.filters.q = qInput.value.trim(); App.pagerReset('parties'); App.pagerReset('parties-noinv'); loadParties(container, false); });
-    container.querySelector('[data-act="reset"]').addEventListener('click', () => { pt.filters = { date_from: '', date_to: '', q: '' }; App.pagerReset('parties'); App.pagerReset('parties-noinv'); loadParties(container, true); });
+    container.querySelector('[data-act="reset"]').addEventListener('click', () => { pt.filters = { date_from: '', date_to: '', q: '', ...PT_DEFAULT_SORT }; App.pagerReset('parties'); App.pagerReset('parties-noinv'); loadParties(container, true); });
     paintPartiesDyn(container);
   }
 
@@ -88,20 +95,20 @@
       `<div class="stat-card"><div class="label">供应商单位数</div><div class="value">${s.entity_count}<small> 家</small></div><div class="sub">进项发票共 ${s.invoice_count} 张</div></div>` +
       `<div class="stat-card net"><div class="label">进项发票金额合计</div><div class="value"><small>¥</small>${fmtNum(s.invoice_amount)}</div><div class="sub">按开票日期落入统计区间</div></div>` +
       `<div class="stat-card income"><div class="label">关联流水</div><div class="value">${s.flow_count}<small> 笔</small></div><div class="sub">收入 ¥${fmtNum(s.flow_income)} · 支出 ¥${fmtNum(s.flow_expense)}</div></div>` +
-      `<div class="stat-card expense"><div class="label">欠款金额合计</div><div class="value"><small>¥</small>${fmtNum(s.debt_amount)}</div><div class="sub">进项发票金额 − 流水支出</div></div>` +
+      `<div class="stat-card expense"><div class="label">欠款金额合计</div><div class="value"><small>¥</small>${fmtNum(s.debt_amount)}</div><div class="sub">进项发票金额 − 流水支出 + 流水收入</div></div>` +
       `<div class="stat-card"><div class="label">无发票交易方</div><div class="value">${s.no_invoice_count}<small> 个</small></div><div class="sub">涉及支出流水 ¥${fmtNum(s.no_invoice_amount)}</div></div>` +
       `</div>`;
 
     html +=
       `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>供应商单位</div>` +
-      `<div class="card-sub">由进项成本发票的销售方单位名称建立；按单位名称与流水表交易方名称自动关联（名称中的空格、标点及截断差异不影响匹配），查流水自动过滤“往来”“工程款”类型并可手动查询流水关联；自动匹配的流水可删除，删除后不再自动匹配到该供应商</div></div>` +
+      `<div class="card-sub">由进项成本发票的销售方单位名称建立；按单位名称与流水表交易方名称自动关联（名称中的空格、标点及截断差异不影响匹配），对账时自动过滤“往来”“工程款”类型并可手动查询流水关联；「进项发票金额」「流水支出」「欠款金额」表头可点击切换正序 / 倒序排序；自动匹配的流水可取消关联，取消后不再自动匹配到该供应商</div></div>` +
       `<span class="badge outline">${entities.length} 家</span></div><div class="card-body flush">`;
     if (!entities.length) {
       html += emptyHtml('暂无供应商', '导入或新增进项成本发票后，销售方单位会自动进入供应商库。', '', 'building');
     } else {
       html +=
         `<div class="table-wrap"><table class="tbl"><thead><tr>` +
-        `<th>单位名称</th><th class="num">发票张数</th><th class="num">进项发票金额</th><th class="num">税额</th><th class="num">关联流水笔数</th><th class="num">流水收入</th><th class="num">流水支出</th><th class="num">欠款金额</th><th class="right">操作</th>` +
+        `<th>单位名称</th><th class="num">发票张数</th>${partySortTh('进项发票金额', 'invoice_amount')}<th class="num">税额</th><th class="num">关联流水笔数</th><th class="num">流水收入</th>${partySortTh('流水支出', 'flow_expense')}${partySortTh('欠款金额', 'debt_amount')}<th class="right">操作</th>` +
         `</tr></thead><tbody>` +
         pgEnt.rows.map((e) =>
           `<tr>` +
@@ -112,8 +119,8 @@
           `<td class="num">${e.flow_count ? e.flow_count : '<span class="num-zero">0</span>'}</td>` +
           amtCell(e.flow_income, 'income') +
           amtCell(e.flow_expense, 'expense') +
-          `<td class="num ${Number(e.debt_amount || 0) > 0.005 ? 'expense' : ''}" title="欠款金额 = 进项发票金额 − 流水支出">${fmtNum(e.debt_amount)}</td>` +
-          `<td class="ops"><button class="btn link" type="button" data-flows="${esc(e.name)}">查流水</button></td>` +
+          `<td class="num ${Number(e.debt_amount || 0) > 0.005 ? 'expense' : ''}" title="欠款金额 = 进项发票金额 − 流水支出 + 流水收入">${fmtNum(e.debt_amount)}</td>` +
+          `<td class="ops"><button class="btn link" type="button" data-flows="${esc(e.name)}">对账</button></td>` +
           `</tr>`
         ).join('') +
         `</tbody></table></div>` + App.pagerHtml(pgEnt);
@@ -138,7 +145,7 @@
           `<td class="num">${e.flow_count}</td>` +
           amtCell(e.flow_income, 'income') +
           amtCell(e.flow_expense, 'expense') +
-          `<td class="ops"><button class="btn link" type="button" data-flows="${esc(e.name)}">查流水</button></td>` +
+          `<td class="ops"><button class="btn link" type="button" data-flows="${esc(e.name)}">对账</button></td>` +
           `</tr>`
         ).join('') +
         `</tbody></table></div>` + App.pagerHtml(pgNo);
@@ -148,57 +155,94 @@
 
     App.bindPager(host, 'parties', () => paintPartiesDyn(container));
     App.bindPager(host, 'parties-noinv', () => paintPartiesDyn(container));
+    host.querySelectorAll('th[data-sort]').forEach((th) => th.addEventListener('click', () => {
+      const field = th.dataset.sort;
+      if (pt.filters.sort === field) pt.filters.order = pt.filters.order === 'desc' ? 'asc' : 'desc';
+      else { pt.filters.sort = field; pt.filters.order = 'desc'; }
+      App.pagerReset('parties');
+      loadParties(container, false);
+    }));
     host.querySelectorAll('[data-flows]').forEach((b) => b.addEventListener('click', () => openPartyFlows(container, b.dataset.flows)));
+  }
+
+  function pctRateLabel(v) {
+    if (v === null || v === undefined || v === '') return '—';
+    return (Number(v) * 100).toFixed(0) + '%';
   }
 
   function openPartyFlows(container, name) {
     const f = pt.filters;
-    const dr = openDrawer({ title: `交易流水 · ${esc(name)}`, sub: '', xwide: true, html: loadingHtml('正在查询交易流水…') });
+    const dr = openDrawer({ title: `对账 · ${esc(name)}`, sub: '', xwide: true, html: loadingHtml('正在加载对账数据…') });
     const query = qs({ company_id: App.state.companyId, name, date_from: f.date_from, date_to: f.date_to });
-    App.pagerReset('party-flows');
     let lastRes = null;
 
     function draw() {
       const res = lastRes || {};
       const flows = res.flows || [];
-      const t = res.totals || {};
-      const pg = App.paginate('party-flows', flows);
-      dr.setTitle(`交易流水 · ${esc(name)}`, `交易方名称与「${esc(name)}」匹配或已手动关联的流水 · 共 ${t.count} 笔${t.excluded_count ? ` · 已自动过滤往来 / 工程款 ${t.excluded_count} 笔` : ''}`);
+      const invoices = res.invoices || [];
+      const s = res.summary || {};
+      const excluded = Number(s.excluded_count || 0);
+      let sub = `交易方名称与「${esc(name)}」匹配或已手动关联的流水 · 共 ${s.flow_count || 0} 笔`;
+      if (excluded) sub += ` · 已自动过滤往来 / 工程款 ${excluded} 笔`;
+      dr.setTitle(`对账 · ${esc(name)}`, sub);
       let html =
-        `<div class="stat-row" style="grid-template-columns:repeat(3,minmax(0,1fr))">` +
-        `<div class="stat-card"><div class="label">流水笔数</div><div class="value">${t.count}<small> 笔</small></div>${t.excluded_count ? `<div class="sub">已过滤往来 / 工程款 ${t.excluded_count} 笔</div>` : ''}</div>` +
-        `<div class="stat-card income"><div class="label">收入合计</div><div class="value"><small>¥</small>${fmtNum(t.income)}</div></div>` +
-        `<div class="stat-card expense"><div class="label">支出合计</div><div class="value"><small>¥</small>${fmtNum(t.expense)}</div></div>` +
+        `<div class="stat-row" style="grid-template-columns:repeat(6,minmax(0,1fr))">` +
+        `<div class="stat-card"><div class="label">进项发票张数</div><div class="value">${s.invoice_count || 0}<small> 张</small></div></div>` +
+        `<div class="stat-card net"><div class="label">含税金额</div><div class="value"><small>¥</small>${fmtNum(s.invoice_amount)}</div></div>` +
+        `<div class="stat-card"><div class="label">流水笔数</div><div class="value">${s.flow_count || 0}<small> 笔</small></div>${excluded ? `<div class="sub">已过滤往来 / 工程款 ${excluded} 笔</div>` : ''}</div>` +
+        `<div class="stat-card income"><div class="label">收入合计</div><div class="value"><small>¥</small>${fmtNum(s.flow_income)}</div></div>` +
+        `<div class="stat-card expense"><div class="label">支出合计</div><div class="value"><small>¥</small>${fmtNum(s.flow_expense)}</div></div>` +
+        `<div class="stat-card ${Number(s.debt_amount || 0) > 0.005 ? 'expense' : ''}"><div class="label">欠款金额</div><div class="value"><small>¥</small>${fmtNum(s.debt_amount)}</div><div class="sub">含税金额 − 支出合计 + 收入合计</div></div>` +
         `</div>`;
-      if (t.excluded_count) {
-        html += noticeHtml('info', `已按规则自动过滤类型为“往来”“工程款”的流水 <b>${t.excluded_count}</b> 笔；如需关联其他交易方或上述被过滤类型的流水，请点击下方“手动查询流水关联”（手动查询不屏蔽流水类型）。`);
-      }
-      if (!flows.length) {
-        html += emptyHtml('没有匹配的流水', '当前日期区间内没有找到该供应商的流水记录；可点击“手动查询流水关联”查询流水表并勾选关联。', '', 'ledger');
-      } else {
-        html +=
-          `<div class="mini-table"><div class="table-wrap"><table class="tbl"><thead><tr>` +
-          `<th>日期</th><th>所属账户</th><th>交易方名称</th><th class="num">收入</th><th class="num">支出</th><th class="num">余额</th><th>明细</th><th>类型</th><th class="center">关联</th>` +
-          `</tr></thead><tbody>` +
-          pg.rows.map((r) =>
-            `<tr><td class="mono nowrap">${esc(r.date)}</td><td class="nowrap small">${esc(openAccName(r))}</td><td class="wrap small">${esc(r.counterparty)}</td>` +
-            amtCell(r.income, 'income') + amtCell(r.expense, 'expense') +
-            `<td class="num">${fmtNum(r.balance)}</td><td class="wrap small muted"><div class="cell-2line" title="${esc(r.detail)}">${esc(r.detail) || '—'}</div></td>` +
+      html += excluded
+        ? noticeHtml('info', `已按规则自动过滤类型为“往来”“工程款”的流水 <b>${excluded}</b> 笔；如需纳入其他交易方或上述被过滤类型的流水，请点击下方“手动查询流水关联”（手动查询不屏蔽流水类型）。`)
+        : noticeHtml('info', '流水为交易方名称匹配或已手动关联的记录，未过滤到类型为“往来”“工程款”的流水。');
+
+      const invRows = invoices.length
+        ? invoices.map((iv) =>
+            `<tr>` +
+            `<td class="mono nowrap">${esc(iv.date || '')}</td>` +
+            `<td class="num strong" style="font-weight:600;color:#b5432f">${fmtNum(iv.amount_total)}</td>` +
+            `<td class="wrap small">${esc(iv.invoice_type || '—')}</td>` +
+            `<td class="center nowrap">${iv.tax_rate === null || iv.tax_rate === undefined || iv.tax_rate === '' ? '<span class="num-zero">—</span>' : pctRateLabel(iv.tax_rate)}</td>` +
+            `</tr>`
+          ).join('')
+        : `<tr><td colspan="4"><div class="small muted" style="padding:10px 0">暂无进项成本发票</div></td></tr>`;
+      const flowRows = flows.length
+        ? flows.map((r) =>
+            `<tr>` +
+            `<td class="mono nowrap">${esc(r.date)}</td>` +
+            `<td class="small">${esc(r.account_label || openAccName(r))}</td>` +
+            `<td class="wrap small">${esc(r.counterparty)}</td>` +
+            `<td class="num">${Number(r.income || 0) > 0.005 ? `<span style="color:#12756a;font-weight:600">${fmtNum(r.income)}</span>` : '<span class="num-zero">—</span>'}</td>` +
+            `<td class="num">${Number(r.expense || 0) > 0.005 ? `<span style="color:#b5432f;font-weight:600">${fmtNum(r.expense)}</span>` : '<span class="num-zero">—</span>'}</td>` +
+            `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.detail)}">${esc(r.detail) || '—'}</div></td>` +
             `<td class="nowrap">${typeBadge(r.type)}</td>` +
-            `<td class="center nowrap">${r.linked ? `<span class="badge blue">手动关联</span> <button class="btn xs ghost" type="button" data-unlink="${r.id}" title="删除该流水与当前供应商的手动关联">取消关联</button>` : `<span class="badge outline">名称匹配</span> <button class="btn xs ghost" type="button" data-del-auto-flow="${r.id}" title="删除该流水的自动匹配（删除后不再自动匹配到本供应商，只能手动查询流水重新关联）">删除</button>`}</td></tr>`
-          ).join('') + `</tbody></table></div></div>` + App.pagerHtml(pg, 'standalone');
-      }
+            `<td class="center nowrap">` +
+            (r.linked
+              ? `<span class="badge blue">手动关联</span> <button class="btn xs ghost" type="button" data-unlink="${r.id}" title="取消该流水与当前供应商的手动关联">取消关联</button>`
+              : `<span class="badge outline">自动关联</span> <button class="btn xs ghost" type="button" data-del-auto-flow="${r.id}" title="取消该流水的自动匹配（取消后不再自动匹配到本供应商，只能手动查询流水重新关联）">取消关联</button>`) +
+            `</td></tr>`
+          ).join('')
+        : `<tr><td colspan="8"><div class="small muted" style="padding:10px 0">暂无匹配的流水记录；可点击“手动查询流水关联”查询流水表并勾选关联。</div></td></tr>`;
+
+      html +=
+        `<div class="recon-cols">` +
+        `<div class="recon-col"><div class="recon-title">进项成本发票明细 <span class="badge outline">${invoices.length} 张</span></div>` +
+        `<div class="table-wrap"><table class="tbl recon-tbl"><thead><tr><th>开票日期</th><th class="num">含税金额</th><th>发票类型</th><th class="center">税率</th></tr></thead><tbody>${invRows}</tbody></table></div></div>` +
+        `<div class="recon-col"><div class="recon-title">流水记录 <span class="badge outline">${flows.length} 笔</span></div>` +
+        `<div class="table-wrap"><table class="tbl recon-tbl"><thead><tr><th>日期</th><th>所属账户</th><th>交易方名称</th><th class="num">收入</th><th class="num">支出</th><th>明细</th><th>类型</th><th class="center">关联</th></tr></thead><tbody>${flowRows}</tbody></table></div></div>` +
+        `</div>`;
       dr.setBody(html);
-      App.bindPager(dr.body, 'party-flows', draw);
       dr.body.querySelectorAll('[data-unlink]').forEach((b) => b.addEventListener('click', () => {
         const fid = Number(b.dataset.unlink);
         const row = flows.find((x) => x.id === fid);
         confirm({
-          title: '删除关联', danger: true, okText: '删除关联',
-          text: `确定删除流水 ${row ? row.date + '（' + esc(row.counterparty) + '）' : ''} 与供应商「${esc(name)}」的手动关联吗？删除后可查看关联建议。`,
+          title: '取消关联', danger: true, okText: '取消关联',
+          text: `确定取消流水 ${row ? row.date + '（' + esc(row.counterparty) + '）' : ''} 与供应商「${esc(name)}」的手动关联吗？取消后可查看关联建议。`,
           onOk: async () => {
             await api('/api/parties/flows/link', { method: 'POST', body: { company_id: App.state.companyId, name, flow_ids: [fid], action: 'remove' } });
-            toast('已删除关联', 'ok');
+            toast('已取消关联', 'ok');
             load();
             loadParties(container, false);
             if (row) openSupplierSuggest(row, name, () => { load(); loadParties(container, false); });
@@ -209,11 +253,11 @@
         const fid = Number(b.dataset.delAutoFlow);
         const row = flows.find((x) => x.id === fid);
         confirm({
-          title: '删除自动匹配', danger: true, okText: '删除自动匹配',
-          text: `确定删除流水 ${row ? row.date + '（' + esc(row.counterparty) + '）' : ''} 与供应商「${esc(name)}」的自动匹配吗？删除后该流水不再自动匹配到本供应商（流水笔数、流水支出与欠款金额同步调整），只有点击“手动查询流水关联”才能重新关联。`,
+          title: '取消自动关联', danger: true, okText: '取消自动关联',
+          text: `确定取消流水 ${row ? row.date + '（' + esc(row.counterparty) + '）' : ''} 与供应商「${esc(name)}」的自动关联吗？取消后该流水不再自动匹配到本供应商（流水笔数、流水支出与欠款金额同步调整），只有点击“手动查询流水关联”才能重新关联。`,
           onOk: async () => {
             await api('/api/parties/flows/auto/ignore', { method: 'POST', body: { company_id: App.state.companyId, name, flow_id: fid } });
-            toast('已删除自动匹配', 'ok');
+            toast('已取消自动关联', 'ok');
             load();
             loadParties(container, false);
           },
@@ -222,7 +266,7 @@
       dr.setFoot(
         `<button class="btn" type="button" data-close>关闭</button>` +
         `<button class="btn soft" type="button" data-manual-link>${ico('search')}手动查询流水关联</button>` +
-        `<button class="btn gold" type="button" data-export-flow>${ico('download')}导出该供应商流水</button>`
+        `<button class="btn gold" type="button" data-export-flow>${ico('download')}导出对账 Excel</button>`
       );
       dr.foot.querySelector('[data-manual-link]').addEventListener('click', () => {
         openSupplierFlowPicker(name, () => { load(); loadParties(container, false); });
@@ -233,7 +277,7 @@
     }
 
     function load() {
-      dr.setBody(loadingHtml('正在查询交易流水…'));
+      dr.setBody(loadingHtml('正在加载对账数据…'));
       api('/api/parties/flows' + query).then((res) => {
         lastRes = res;
         draw();
@@ -278,7 +322,7 @@
         `<div><div class="k small muted">类型 / 明细</div><div class="small">${esc(flow.type || '—')} · ${esc(flow.detail || '—')}</div></div>` +
         `</div>`;
       if (!list.length) {
-        html += emptyHtml('暂无关联建议', '没有找到名称相近或金额一致的供应商，可重新关联到原供应商，或在“查流水”抽屉里点“手动查询流水关联”勾选其他流水。', '', 'building');
+        html += emptyHtml('暂无关联建议', '没有找到名称相近或金额一致的供应商，可重新关联到原供应商，或在“对账”抽屉里点“手动查询流水关联”勾选其他流水。', '', 'building');
       } else {
         html +=
           `<div class="mini-table"><div class="table-wrap"><table class="tbl"><thead><tr>` +
@@ -436,7 +480,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">06</span>项目回款统计</div>` +
-      `<div class="page-desc">按项目编码列出全部项目的开票统计（销售发票）与收款统计。<b>已收金额</b>由系统按“销售发票购买方单位名称 = 流水表交易方名称”自动匹配收入流水统计（按开票先后分配，可拆分）；也支持在项目明细中手动查询流水表数据关联到指定发票；手工录入的收款优先计入。自动匹配的收款可手动删除，删除后该笔流水不再自动匹配到任何发票（包括本项目其他发票），只能手动查询流水关联。开票按开票日期、收款按收款日期落入统计区间。可单独输入某一项目编码查询。</div></div>` +
+      `<div class="page-desc">按项目编码列出全部项目的开票统计（销售发票）与回款统计。<b>回款流水对应到项目，不再对应到单张发票</b>：<b>已收金额</b>由三部分组成——①购买方单位名称与流水表交易方名称一致的收入流水<b>自动关联</b>（整笔计入所属项目，不拆分、不按发票金额封顶）；②在项目回款明细中“关联流水”<b>手动关联</b>的流水（可跨公司账户关联）；③<b>手工录入</b>的回款记录（只记回款，不写流水表）。自动关联可取消，取消后该笔流水整笔退出自动匹配，可再通过“关联流水”手动关联。开票按开票日期、收款按收款日期落入统计区间；明细按附件模板左右并排展示「开票信息」与「回款信息」。可单独输入某一项目编码查询。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button></div>` +
       `</div>` +
       `<div class="toolbar" id="cl-filters">` +
@@ -527,101 +571,172 @@
     }));
   }
 
+  function collectionKey(code) { return (!code || code === '__unassigned__') ? '' : code; }
+
+  function openManualCollectionReceipt(code, pname, onDone) {
+    const key = collectionKey(code);
+    const html =
+      `<div class="form-grid">` +
+      `<div class="field"><label class="req">收款日期</label><input class="input" type="date" name="receipt_date" value="${esc(todayStr())}"></div>` +
+      `<div class="field"><label class="req">收款金额（元）</label><input class="input" type="number" step="0.01" min="0" name="amount" placeholder="0.00"></div>` +
+      `<div class="field span-2"><label>备注（可选）</label><textarea class="textarea" name="note" placeholder="例如：现金收款 / 承兑到账（不填默认为“回款统计手动录入回款”）"></textarea></div>` +
+      `</div>` +
+      `<div class="notice info" style="margin-top:14px;margin-bottom:0">${ico('info')}<div>保存后在项目 <b class="mono">${esc(key || '未分配项目')}</b>${pname ? `（${esc(pname)}）` : ''} 下新增一条<b>回款记录</b>（回款明细中记为「手工录入」），<b>不会在流水表中新增记录</b>。</div></div>`;
+    formModal({
+      title: `手动录入回款 · 项目 <span class="mono">${esc(key || '未分配项目')}</span>`,
+      size: 'md',
+      html,
+      submitText: '保存回款记录',
+      onSubmit: async (m2) => {
+        const payload = {
+          company_id: App.state.companyId,
+          project_code: key,
+          receipt_date: fieldVal(m2.el, 'receipt_date'),
+          amount: Number(fieldVal(m2.el, 'amount') || 0),
+          note: fieldVal(m2.el, 'note'),
+        };
+        if (!payload.receipt_date) throw new Error('请选择收款日期');
+        if (!(payload.amount > 0)) throw new Error('收款金额必须大于 0');
+        const res = await api('/api/collections/receipts/manual', { method: 'POST', body: payload });
+        toast(`已录入回款记录 ¥${fmtNum(payload.amount)}（仅记回款，不写流水表）`, 'ok');
+        if (onDone) onDone();
+        return res;
+      },
+    });
+  }
+
   function openCollectionDetail(container, code) {
     const f = cl.filters;
+    const key = collectionKey(code);
     const dr = openDrawer({ title: '回款明细', sub: '', xwide: true, html: loadingHtml('正在加载项目明细…') });
     const query = '/api/collections/detail' + qs({ company_id: App.state.companyId, code, date_from: f.date_from, date_to: f.date_to });
-    const srcLabel = { auto: '自动匹配', flow: '手动关联', manual: '手工录入' };
-    App.pagerReset('collection-detail');
+    const srcLabel = { auto: '自动关联', flow: '手动关联', manual: '手工录入' };
+
+    function reloadAll() {
+      load();
+      loadCollections(container, false);
+    }
 
     function load() {
       dr.setBody(loadingHtml('正在加载项目明细…'));
       api(query).then((d) => {
         const s = d.summary || {};
         const invs = d.invoices || [];
-        const pgInv = App.paginate('collection-detail', invs);
-        dr.setTitle(`回款明细 · ${code === '__unassigned__' ? '未分配项目' : esc(code)}`, esc(d.name || (code === '__unassigned__' ? '未关联项目编码的销售发票' : '')));
+        const flows = d.flows || [];
+        const pname = d.name || (key ? '' : '未关联项目编码的销售发票');
+        const outstanding = Number(s.outstanding || 0);
+        dr.setTitle(`回款明细 · ${key ? esc(key) : '未分配项目'}`, esc(pname));
         let html =
-          `<div class="detail-grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:14px">` +
-          `<div><div class="k" style="font-size:11.5px;color:var(--faint)">开票金额</div><div class="v money" style="font-family:var(--num);font-size:19px;font-weight:700">¥${fmtNum(s.invoice_amount)}</div><div class="small muted">${s.invoice_count} 张发票</div></div>` +
-          `<div><div class="k" style="font-size:11.5px;color:var(--faint)">已收金额</div><div class="v money" style="font-family:var(--num);font-size:19px;font-weight:700;color:#12756a">¥${fmtNum(s.received_amount)}</div><div class="small muted">按收款日期落入区间</div></div>` +
-          `<div><div class="k" style="font-size:11.5px;color:var(--faint)">未收金额</div><div class="v money" style="font-family:var(--num);font-size:19px;font-weight:700;color:${s.outstanding > 0.005 ? 'var(--red)' : 'var(--faint)'}">¥${fmtNum(s.outstanding)}</div></div>` +
-          `<div><div class="k" style="font-size:11.5px;color:var(--faint)">回款率</div><div style="margin-top:6px">${progressHtml(s.collection_rate)}</div></div>` +
+          `<div class="detail-grid recon-head" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px">` +
+          `<div><div class="k" style="font-size:12px;color:var(--faint)">开票金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#14231f">¥${fmtNum(s.invoice_amount)}</div><div class="small muted">${s.invoice_count || 0} 张发票</div></div>` +
+          `<div><div class="k" style="font-size:12px;color:var(--faint)">已收金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#12756a">¥${fmtNum(s.received_amount)}</div><div class="small muted">按收款日期落入区间</div></div>` +
+          `<div><div class="k" style="font-size:12px;color:var(--faint)">未收金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:${outstanding > 0.005 ? '#b5432f' : 'var(--faint)'}">¥${fmtNum(outstanding)}</div><div class="small muted">开票金额 − 已收金额</div></div>` +
+          `<div><div class="k" style="font-size:12px;color:var(--faint)">回款率</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#31443e">${(Number(s.collection_rate || 0) * 100).toFixed(2)}%</div><div class="small muted">${s.receipt_count || 0} 笔回款${Number(s.auto_amount || 0) > 0.005 ? ` · 自动匹配 ¥${fmtNum(s.auto_amount)}` : ''}</div></div>` +
           `</div>` +
-          noticeHtml('info', '已收金额 = 购买方单位名称与流水交易方一致的收入流水（自动匹配，按开票先后分配）+ 手动查询关联的流水 + 手工录入收款；已有手工录入收款的发票不再叠加自动匹配，避免重复统计。自动匹配的收款标签也可点 × 手动删除，删除后该笔流水整笔退出自动匹配（不会再匹配到本项目其他发票），只能通过“关联流水”手动查询重新关联，或直接“手动录入回款”；删除时会给出可关联的其他发票建议（也可恢复自动匹配）。从其他公司银行账户关联的收款以金色<b>「跨公司账户」</b>标签显著标明（鼠标悬停可看所属公司与账户），该流水不再参与其所属公司的自动匹配。');
-        if (!invs.length) {
-          html += emptyHtml('统计区间内没有发票', '该项目的销售发票不在所选统计区间内，可调整日期区间后再查看。', '', 'receipt');
-        } else {
-          html +=
-            `<div class="mini-table"><div class="table-wrap"><table class="tbl"><thead><tr>` +
-            `<th>开票日期</th><th>发票号码</th><th>购买方单位名称</th><th class="num">开票金额</th><th class="num">已收（区间）</th><th class="num">未收（区间）</th><th>收款明细（按收款日期）</th><th class="right">操作</th>` +
-            `</tr></thead><tbody>` +
-            pgInv.rows.map((iv) => {
-              const rcs = iv.receipts || [];
-              const chips = rcs.length
-                ? rcs.map((rc) => {
-                    const auto = rc.source === 'auto';
-                    const cross = !!rc.cross_company;
-                    const tip = [rc.note || '', rc.flow_id ? '交易方：' + (rc.flow_counterparty || '') : '',
-                      cross ? `跨公司账户：${rc.flow_company_name || ''}${rc.flow_account_label ? ' · ' + rc.flow_account_label : ''}` : ''].filter(Boolean).join(' · ');
-                    return `<span class="chip${cross ? ' cross' : ''}" title="${esc(tip)}">` +
-                      `${esc(rc.receipt_date)} · ¥${fmtNum(rc.amount)} <span class="muted">${srcLabel[rc.source] || '手工录入'}</span>` +
-                      (cross ? `<span class="cross-mark">跨公司账户</span>` : '') +
-                      (rc.id
-                        ? `<button class="x" type="button" data-del-rc="${rc.id}" title="删除该收款记录">×</button>`
-                        : (auto && rc.flow_id ? `<button class="x" type="button" data-del-auto="${rc.flow_id}" data-auto-inv="${iv.id}" data-auto-no="${esc(iv.invoice_no)}" title="删除该自动关联（删除后该流水不再自动匹配任何发票，只能手动查询流水关联）">×</button>` : '')) +
-                      `</span>`;
-                  }).join('')
-                : '<span class="num-zero">暂无收款</span>';
+          noticeHtml('info', `已收金额 = 项目回款信息合计（购买方单位名称与收入流水交易方一致<b>自动关联</b> + <b>手动关联</b>的流水 + <b>手工录入</b>回款），按收款日期落入统计区间，<b>不按发票金额封顶</b>；回款流水对应到<b>项目</b>，不再对应到单张发票。自动关联可点“取消关联”，取消后该笔流水整笔退出自动匹配，可再通过“关联流水”手动关联；从其他公司银行账户关联的回款以金色<b>「跨公司」</b>标记标明。`);
+
+        const invRows = invs.length
+          ? invs.map((iv) =>
+              `<tr>` +
+              `<td class="mono nowrap">${esc(iv.date || '')}</td>` +
+              `<td class="mono nowrap small">${esc(iv.invoice_no || '')}</td>` +
+              `<td class="wrap small">${esc(iv.buyer || '')}</td>` +
+              `<td class="num strong" style="font-weight:600;color:#31443e">${fmtNum(iv.amount)}</td>` +
+              `</tr>`
+            ).join('')
+          : `<tr><td colspan="4"><div class="small muted" style="padding:10px 0">统计区间内没有该项目的销售发票</div></td></tr>`;
+
+        const flowRows = flows.length
+          ? flows.map((r) => {
+              const cross = !!r.cross_company;
+              const src = r.source || 'manual';
+              const date = esc(r.receipt_date || '');
+              const cp = esc(r.counterparty || '');
+              const amt = fmtNum(r.amount);
+              let linkCell = '';
+              if (src === 'auto') {
+                linkCell = `<span class="badge outline">自动关联</span> <button class="btn xs ghost" type="button" data-del-auto="${r.flow_id}" title="取消该流水对本项目的自动关联（整笔退出自动匹配，不影响原始流水）">取消关联</button>`;
+              } else if (src === 'flow') {
+                linkCell = `<span class="badge blue">手动关联</span> <button class="btn xs ghost" type="button" data-unlink-flow="${r.flow_id}" data-receipt="${r.receipt_id || ''}" title="取消该流水与项目的手动关联">取消关联</button>`;
+              } else {
+                linkCell = `<span class="badge gold">手工录入</span> <button class="btn xs ghost" type="button" data-del-manual="${r.receipt_id || r.id}" title="删除这条手工录入的回款记录">删除</button>`;
+              }
               return (
                 `<tr>` +
-                `<td class="mono nowrap">${esc(iv.date)}</td>` +
-                `<td class="mono nowrap">${esc(iv.invoice_no)}</td>` +
-                `<td class="wrap small">${esc(iv.buyer)}</td>` +
-                `<td class="num">${fmtNum(iv.amount)}</td>` +
-                `<td class="num income">${iv.paid_in_range ? fmtNum(iv.paid_in_range) : '<span class="num-zero">—</span>'}</td>` +
-                `<td class="num ${iv.outstanding_in_range > 0.005 ? 'expense' : ''}">${fmtNum(iv.outstanding_in_range)}</td>` +
-                `<td class="wrap"><div style="display:flex;flex-wrap:wrap;gap:2px;max-width:330px">${chips}</div></td>` +
-                `<td class="ops"><button class="btn link" type="button" data-link-flow="${iv.id}">关联流水</button></td>` +
+                `<td class="mono nowrap">${date}</td>` +
+                `<td class="small">${cross ? `<span class="badge gold" title="跨公司账户：${esc(r.company_name || '')}${r.flow_account_label ? ' · ' + esc(r.flow_account_label) : ''}">跨公司</span> ` : ''}${esc(r.account_label || '—')}</td>` +
+                `<td class="wrap small">${cp || `<span class="muted">${src === 'manual' ? '手工录入' : '—'}</span>`}</td>` +
+                `<td class="num"><span style="color:#12756a;font-weight:600">${amt}</span></td>` +
+                `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.detail || r.note || '')}">${esc(r.detail || r.note || '—')}</div></td>` +
+                `<td class="nowrap">${r.type ? typeBadge(r.type) : '<span class="num-zero">—</span>'}</td>` +
+                `<td class="center nowrap">${linkCell}</td>` +
                 `</tr>`
               );
-            }).join('') +
-            `</tbody></table></div>` + App.pagerHtml(pgInv, 'standalone') + `</div>`;
-        }
+            }).join('')
+          : `<tr><td colspan="7"><div class="small muted" style="padding:10px 0">暂无回款记录；可点击下方“关联流水”从流水表勾选收入流水，或“手动录入回款”。</div></td></tr>`;
+
+        html +=
+          `<div class="recon-cols recon-cols-collection">` +
+          `<div class="recon-col"><div class="recon-title">开票信息 <span class="badge outline">${invs.length} 张</span></div>` +
+          `<div class="table-wrap"><table class="tbl recon-tbl"><thead><tr><th>开票日期</th><th>发票号码</th><th>购买方单位名称</th><th class="num">开票金额（含税）</th></tr></thead><tbody>${invRows}</tbody></table></div></div>` +
+          `<div class="recon-col"><div class="recon-title">回款信息 <span class="badge outline">${flows.length} 笔</span></div>` +
+          `<div class="table-wrap"><table class="tbl recon-tbl"><thead><tr><th>日期</th><th>所属账户（公司）</th><th>交易方名称</th><th class="num">收入金额</th><th>明细</th><th>类型</th><th class="center">关联</th></tr></thead><tbody>${flowRows}</tbody></table></div></div>` +
+          `</div>`;
         dr.setBody(html);
-        App.bindPager(dr.body, 'collection-detail', load);
-        dr.setFoot(`<button class="btn" type="button" data-close>关闭</button>`);
-        dr.body.querySelectorAll('[data-link-flow]').forEach((b) => b.addEventListener('click', () => {
-          const inv = invs.find((x) => x.id === Number(b.dataset.linkFlow));
-          if (!inv) return;
-          openCollectionFlowPicker(inv, () => { load(); loadCollections(container, false); });
-        }));
-        dr.body.querySelectorAll('[data-del-rc]').forEach((b) => b.addEventListener('click', () => {
-          const rid = Number(b.dataset.delRc);
+        dr.setFoot(
+          `<button class="btn" type="button" data-close>关闭</button>` +
+          `<button class="btn soft" type="button" data-link-flow>${ico('link')}关联流水</button>` +
+          `<button class="btn gold" type="button" data-manual-rc>${ico('plus')}手动录入回款</button>` +
+          `<button class="btn gold" type="button" data-export-cl>${ico('download')}导出 Excel</button>`
+        );
+        dr.foot.querySelector('[data-link-flow]').addEventListener('click', () => {
+          openCollectionFlowPicker(code, pname, reloadAll);
+        });
+        dr.foot.querySelector('[data-manual-rc]').addEventListener('click', () => {
+          openManualCollectionReceipt(code, pname, reloadAll);
+        });
+        dr.foot.querySelector('[data-export-cl]').addEventListener('click', () => {
+          const q = qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: key || '__unassigned__' });
+          App.download('/api/export/collections' + q).catch((e) => toast(e.message, 'err'));
+        });
+
+        dr.body.querySelectorAll('[data-del-auto]').forEach((b) => b.addEventListener('click', () => {
+          const fid = Number(b.dataset.delAuto);
+          const row = flows.find((x) => Number(x.flow_id) === fid);
           confirm({
-            title: '删除收款记录', danger: true, okText: '确认删除',
-            text: '确定删除这条收款记录吗？删除后对应流水会重新按自动匹配规则统计。',
+            title: '取消自动关联', danger: true, okText: '取消关联',
+            text: `确定取消 ${row ? row.receipt_date + '（' + esc(row.counterparty || '') + '，¥' + fmtNum(row.amount) + '）' : '该笔流水'} 对项目「${key || '未分配项目'}」的自动关联吗？取消后该笔流水<b>整笔退出自动匹配</b>（不会再自动匹配到任何项目，不影响原始流水），如需计入可通过“关联流水”手动关联。`,
             onOk: async () => {
-              await api('/api/receipts/' + rid, { method: 'DELETE' });
-              toast('收款记录已删除', 'ok');
-              load();
-              loadCollections(container, false);
+              await api('/api/collections/auto/ignore', { method: 'POST', body: { company_id: App.state.companyId, flow_id: fid, project_code: key } });
+              toast('已取消自动关联', 'ok');
+              reloadAll();
             },
           });
         }));
-        dr.body.querySelectorAll('[data-del-auto]').forEach((b) => b.addEventListener('click', () => {
-          const fid = Number(b.dataset.delAuto);
-          const invId = Number(b.dataset.autoInv);
-          const invNo = b.dataset.autoNo || '';
+        dr.body.querySelectorAll('[data-unlink-flow]').forEach((b) => b.addEventListener('click', () => {
+          const fid = Number(b.dataset.unlinkFlow);
+          const rid = b.dataset.receipt ? Number(b.dataset.receipt) : 0;
+          const row = flows.find((x) => Number(x.flow_id) === fid && x.source === 'flow');
           confirm({
-            title: '删除自动关联记录', danger: true, okText: '删除自动关联',
-            text: `确定删除这条自动匹配到发票 ${invNo} 的收款记录吗？删除后该笔流水整笔退出自动匹配，不会再自动匹配到本发票或本项目其他发票（不影响原始流水），只能通过“关联流水”手动查询重新关联；删除后会给出可关联的其他发票建议（也可恢复自动匹配）。`,
+            title: '取消手动关联', danger: true, okText: '取消关联',
+            text: `确定取消 ${row ? row.receipt_date + '（' + esc(row.counterparty || '') + '，¥' + fmtNum(row.amount) + '）' : '该笔流水'} 与项目「${key || '未分配项目'}」的手动关联吗？取消后该流水恢复按自动匹配规则统计（交易方名称与购买方名称一致时仍会自动计入），也可通过“关联流水”重新手动关联。`,
             onOk: async () => {
-              await api('/api/collections/auto/ignore', { method: 'POST', body: { company_id: App.state.companyId, flow_id: fid, invoice_id: invId } });
-              toast('已删除自动关联记录', 'ok');
-              load();
-              loadCollections(container, false);
-              openCollectionSuggest(fid, invId, { invoice_no: invNo }, () => { load(); loadCollections(container, false); });
+              await api('/api/collections/flows/unlink', { method: 'POST', body: { company_id: App.state.companyId, flow_id: fid, receipt_id: rid || undefined } });
+              toast('已取消手动关联', 'ok');
+              reloadAll();
+            },
+          });
+        }));
+        dr.body.querySelectorAll('[data-del-manual]').forEach((b) => b.addEventListener('click', () => {
+          const rid = Number(b.dataset.delManual);
+          const row = flows.find((x) => Number(x.receipt_id || x.id) === rid && x.source === 'manual');
+          confirm({
+            title: '删除手工录入回款', danger: true, okText: '确认删除',
+            text: `确定删除 ${row ? row.receipt_date + ' 的手工录入回款（¥' + fmtNum(row.amount) + '）' : '这条手工录入回款'} 吗？删除后不可恢复（不影响流水表）。`,
+            onOk: async () => {
+              await api('/api/collections/receipts/manual/' + rid, { method: 'DELETE' });
+              toast('已删除手工录入回款', 'ok');
+              reloadAll();
             },
           });
         }));
@@ -630,70 +745,8 @@
     load();
   }
 
-  function openCollectionSuggest(flowId, excludeInvoiceId, fromInv, onChanged) {
-    const m = openModal({
-      title: '关联建议 · 已删除自动关联',
-      size: 'lg',
-      html: loadingHtml('正在生成关联建议…'),
-      foot:
-        `<button class="btn" type="button" data-close>关闭</button>` +
-        (fromInv && fromInv.invoice_no ? `<button class="btn soft" type="button" data-cs-restore>${ico('refresh')}恢复该流水自动匹配</button>` : ''),
-    });
-    function bindRestore() {
-      const btn = m.foot.querySelector('[data-cs-restore]');
-      if (!btn) return;
-      btn.addEventListener('click', async () => {
-        try {
-          await api('/api/collections/auto/restore', { method: 'POST', body: { company_id: App.state.companyId, flow_id: flowId, invoice_id: excludeInvoiceId } });
-          toast('已恢复自动匹配', 'ok');
-          m.close();
-          if (onChanged) onChanged();
-        } catch (e) { toast(e.message, 'err'); }
-      });
-    }
-    bindRestore();
-    api('/api/collections/auto/suggest' + qs({ company_id: App.state.companyId, flow_id: flowId, exclude_invoice_id: excludeInvoiceId || '' })).then((res) => {
-      const flow = res.flow || {};
-      const list = res.suggestions || [];
-      let html =
-        `<div class="notice info" style="margin-bottom:12px">${ico('info')}<div>已删除该笔流水对原发票${fromInv && fromInv.invoice_no ? ' <b class="mono">' + esc(fromInv.invoice_no) + '</b> ' : ''}的自动匹配，该笔流水将<b>不再自动匹配到任何发票</b>（包括同一项目的其他发票），如需重新计入只能手动关联。系统按购买方名称一致或流水金额与未收金额一致给出以下<b>关联建议</b>，可一键关联（记为“手动关联”）；也可点底部“恢复自动匹配”。</div></div>` +
-        `<div class="detail-grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:12px">` +
-        `<div><div class="k small muted">流水日期</div><div class="strong" style="font-weight:600">${esc(flow.date || '')}</div></div>` +
-        `<div><div class="k small muted">交易方名称</div><div class="strong" style="font-weight:600">${esc(flow.counterparty || '')}</div></div>` +
-        `<div><div class="k small muted">收入金额</div><div class="strong money" style="font-weight:700">¥${fmtNum(flow.income)}</div></div>` +
-        `<div><div class="k small muted">类型 / 明细</div><div class="small">${esc(flow.type || '—')} · ${esc(flow.detail || '—')}</div></div>` +
-        `</div>`;
-      if (!list.length) {
-        html += emptyHtml('暂无关联建议', '没有找到购买方名称一致或未收金额一致的发票；可点底部“恢复自动匹配”，或到对应项目明细的发票行点“关联流水”手动查询。', '', 'receipt');
-      } else {
-        html +=
-          `<div class="mini-table"><div class="table-wrap"><table class="tbl"><thead><tr>` +
-          `<th>发票号码</th><th>购买方单位名称</th><th>项目编码 / 项目名称</th><th class="num">开票金额</th><th class="num">未收金额</th><th>建议理由</th><th class="right">操作</th></tr></thead><tbody>` +
-          list.map((x) =>
-            `<tr><td class="mono nowrap">${esc(x.invoice_no)}</td>` +
-            `<td class="wrap small">${esc(x.buyer)}</td>` +
-            `<td class="wrap small">${esc(x.project_code || '—')}<div class="muted">${esc(x.project_name || '')}</div></td>` +
-            `<td class="num">${fmtNum(x.amount)}</td><td class="num expense">${fmtNum(x.outstanding)}</td>` +
-            `<td class="wrap small muted">${esc(x.reason)}</td>` +
-            `<td class="ops"><button class="btn link" type="button" data-cs-link="${x.invoice_id}">${ico('link')}关联到该发票</button></td></tr>`
-          ).join('') +
-          `</tbody></table></div></div>`;
-      }
-      m.setBody(html);
-      m.body.querySelectorAll('[data-cs-link]').forEach((b) => b.addEventListener('click', async () => {
-        const iid = Number(b.dataset.csLink);
-        if (!iid) return;
-        try {
-          await api('/api/collections/flows/link', { method: 'POST', body: { company_id: App.state.companyId, invoice_id: iid, flow_ids: [flowId] } });
-          toast('已关联所选流水作为该发票回款', 'ok');
-          m.close();
-          if (onChanged) onChanged();
-        } catch (e) { toast(e.message, 'err'); }
-      }));
-    }).catch((e) => m.setBody(emptyHtml('建议生成失败', e.message)));
-  }
-
-  function openCollectionFlowPicker(invoice, onDone) {
+  function openCollectionFlowPicker(code, pname, onDone) {
+    const key = collectionKey(code);
     let rows = [];
     const others = (App.state.companies || []).filter((c) => c.id !== App.state.companyId);
     const scopeOpts =
@@ -701,10 +754,10 @@
       `<option value="all">全部公司账户</option>` +
       others.map((c) => `<option value="${c.id}">跨公司：${esc(c.name)}</option>`).join('');
     const m = openModal({
-      title: `手动查询流水关联 · 发票 <span class="mono">${esc(invoice.invoice_no)}</span>`,
+      title: `手动查询流水关联 · 项目 <span class="mono">${esc(key || '未分配项目')}</span>`,
       size: 'xxl',
       html:
-        `<div class="notice info" style="margin-bottom:12px">${ico('info')}<div>从流水表查询<b>收入流水</b>，勾选后关联为发票 <b class="mono">${esc(invoice.invoice_no)}</b>（购买方：${esc(invoice.buyer)}，开票金额 ¥${fmtNum(invoice.amount)}）的回款；已关联其他发票的流水不能重复关联。也可把<b>账户范围</b>切到其他公司银行账户，勾选跨公司流水关联（关联后在回款明细中显著标明为<b>跨公司账户</b>关联）。流水表里没有这笔收款时，可点<b>“手动录入回款”</b>直接填写收款日期与金额，只记为回款记录（<b>不会在流水表中新增记录</b>）。</div></div>` +
+        `<div class="notice info" style="margin-bottom:12px">${ico('info')}<div>从流水表查询<b>收入流水</b>，勾选后关联为项目 <b class="mono">${esc(key || '未分配项目')}</b>${pname ? `（${esc(pname)}）` : ''} 的回款（记为「手动关联」）；回款流水对应到<b>项目</b>，不再对应到单张发票。已手动关联到其他项目的流水不能重复关联；可把<b>账户范围</b>切到其他公司银行账户，勾选跨公司流水关联（关联后在回款明细中显著标明为<b>跨公司</b>）。流水表里没有这笔收款时，可点<b>“手动录入回款”</b>直接填写收款日期与金额，只记为回款记录（<b>不会在流水表中新增记录</b>）。</div></div>` +
         `<div class="toolbar" style="margin-bottom:10px">` +
         `<div class="field"><label>开始日期</label><input class="input" type="date" data-cf="df" style="width:148px"></div>` +
         `<div class="field"><label>结束日期</label><input class="input" type="date" data-cf="dt" style="width:148px"></div>` +
@@ -724,11 +777,19 @@
 
     let picked = new Set();
     function selectedIds() {
-      return rows.filter((r) => picked.has(r.id) && !r.linked_other).map((r) => r.id);
+      return rows.filter((r) => picked.has(r.id) && !r.linked_other && !r.linked_this).map((r) => r.id);
     }
     function updateCount() {
       const el = m.body.querySelector('[data-cf-count]');
       if (el) el.textContent = String(selectedIds().length);
+    }
+    function statusCell(r) {
+      if (r.linked_this) return '<span class="badge green">已手动关联本项目</span>';
+      if (r.linked_other) return `<span class="badge gold" title="已手动关联到项目：${esc(r.linked_label || '')}">已关联 ${esc(r.linked_label || '其他项目')}</span>`;
+      if (r.auto_this) return '<span class="badge blue" title="交易方名称与项目购买方一致，已自动匹配本项目；如需改为手动关联可勾选">自动匹配本项目</span>';
+      if (r.auto_label) return `<span class="badge outline" title="自动匹配到项目：${esc(r.auto_label)}">自动匹配 ${esc(r.auto_label)}</span>`;
+      if (r.ignored) return '<span class="badge outline">已取消自动关联（可手动关联）</span>';
+      return '<span class="badge outline">可关联</span>';
     }
     function renderList() {
       const host = m.body.querySelector('[data-cf-list]');
@@ -743,18 +804,18 @@
         `<th style="width:34px"></th><th>日期</th><th>所属账户（公司）</th><th>交易方名称</th><th class="num">收入金额</th><th>明细</th><th>类型</th><th>关联状态</th>` +
         `</tr></thead><tbody>` +
         pg.rows.map((r) => {
-          const dis = r.linked_other;
+          const dis = !!(r.linked_other || r.linked_this);
           const cross = !!r.is_cross_company;
           return (
             `<tr>` +
             `<td><input type="checkbox" data-cf-sel="${r.id}" ${picked.has(r.id) && !dis ? 'checked' : ''} ${dis ? 'disabled' : ''}></td>` +
             `<td class="mono nowrap">${esc(r.date)}</td>` +
-            `<td class="nowrap small">${cross ? `<span class="badge gold" title="跨公司账户">跨公司</span> <span class="strong" style="font-weight:600">${esc(r.company_name || '')}</span> · ` : ''}${esc(openAccName(r))}</td>` +
+            `<td class="nowrap small">${cross ? `<span class="badge gold" title="跨公司账户">跨公司</span> <span class="strong" style="font-weight:600">${esc(r.company_name || '')}</span> · ` : ''}${esc(r.account_label || openAccName(r))}</td>` +
             `<td class="wrap small">${esc(r.counterparty)}</td>` +
             `<td class="num income">${fmtNum(r.income)}</td>` +
             `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.detail)}">${esc(r.detail) || '—'}</div></td>` +
             `<td class="nowrap">${typeBadge(r.type)}</td>` +
-            `<td class="nowrap">${r.linked_this ? '<span class="badge green">已关联本发票</span>' : (dis ? `<span class="badge gold" title="已关联发票 ${esc(r.linked_invoice_no)}">已关联 ${esc(r.linked_invoice_no)}</span>` : '<span class="badge outline">可关联</span>')}</td>` +
+            `<td class="nowrap">${statusCell(r)}</td>` +
             `</tr>`
           );
         }).join('') + `</tbody></table></div>` + App.pagerHtml(pg, 'standalone');
@@ -772,60 +833,28 @@
       host.innerHTML = loadingHtml('正在查询流水…');
       try {
         const res = await api('/api/collections/flows/search' + qs({
-          company_id: App.state.companyId, invoice_id: invoice.id, q: p('q'), date_from: p('df'), date_to: p('dt'),
+          company_id: App.state.companyId, project_code: key, q: p('q'), date_from: p('df'), date_to: p('dt'),
           min_amount: p('min'), max_amount: p('max'), scope: p('scope') || 'own',
         }));
         rows = res.flows || [];
-        picked = new Set(rows.filter((r) => r.linked_this && !r.linked_other).map((r) => r.id));
+        picked = new Set();
         App.pagerReset('pick-collection-flows');
         renderList();
       } catch (e) {
         host.innerHTML = emptyHtml('查询失败', e.message);
       }
     }
-    function openManualReceiptForm() {
-      const out = Number(invoice.outstanding_in_range || 0);
-      const defAmt = out > 0.005 ? out.toFixed(2) : '';
-      const html =
-        `<div class="form-grid">` +
-        `<div class="field"><label class="req">收款日期</label><input class="input" type="date" name="receipt_date" value="${esc(todayStr())}"></div>` +
-        `<div class="field"><label class="req">收款金额（元）</label><input class="input" type="number" step="0.01" min="0" name="amount" value="${esc(defAmt)}" placeholder="0.00"></div>` +
-        `<div class="field span-2"><label>备注（可选）</label><textarea class="textarea" name="note" placeholder="例如：现金收款 / 承兑到账（不填默认为“回款统计手动录入回款”）"></textarea></div>` +
-        `</div>` +
-        `<div class="notice info" style="margin-top:14px;margin-bottom:0">${ico('info')}<div>保存后只在发票 <b class="mono">${esc(invoice.invoice_no)}</b> 下新增一条<b>回款记录</b>（回款明细中记为「手工录入」），<b>不会在流水表中新增记录</b>；该发票已有手工录入回款后不再叠加自动匹配流水，避免重复统计。</div></div>`;
-      formModal({
-        title: `手动录入回款 · 发票 <span class="mono">${esc(invoice.invoice_no)}</span>`,
-        size: 'md',
-        html,
-        submitText: '保存回款记录',
-        onSubmit: async (m2) => {
-          const payload = {
-            company_id: App.state.companyId,
-            invoice_id: invoice.id,
-            receipt_date: fieldVal(m2.el, 'receipt_date'),
-            amount: Number(fieldVal(m2.el, 'amount') || 0),
-            note: fieldVal(m2.el, 'note'),
-          };
-          if (!payload.receipt_date) throw new Error('请选择收款日期');
-          if (!(payload.amount > 0)) throw new Error('收款金额必须大于 0');
-          const res = await api('/api/collections/receipts/manual', { method: 'POST', body: payload });
-          toast(`已录入回款记录 ¥${fmtNum(payload.amount)}（仅记回款，不写流水表）`, 'ok');
-          if (onDone) onDone();
-          return res;
-        },
-      });
-    }
     m.body.querySelector('[data-cf-search]').addEventListener('click', search);
-    m.body.querySelector('[data-cf-manual]').addEventListener('click', openManualReceiptForm);
+    m.body.querySelector('[data-cf-manual]').addEventListener('click', () => openManualCollectionReceipt(code, pname, onDone));
     m.body.querySelector('[data-cf="scope"]').addEventListener('change', search);
     m.body.querySelectorAll('[data-cf]').forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } }));
     m.foot.querySelector('[data-cf-link]').addEventListener('click', async () => {
       const ids = selectedIds();
       if (!ids.length) { toast('请先勾选要关联的流水', 'warn'); return; }
-      const crossN = rows.filter((r) => picked.has(r.id) && !r.linked_other && r.is_cross_company).length;
+      const crossN = rows.filter((r) => picked.has(r.id) && !r.linked_other && !r.linked_this && r.is_cross_company).length;
       try {
-        const res = await api('/api/collections/flows/link', { method: 'POST', body: { company_id: App.state.companyId, invoice_id: invoice.id, flow_ids: ids } });
-        toast(`已关联 ${res.linked} 笔流水作为该发票回款${crossN ? `（其中跨公司账户 ${crossN} 笔，已标记跨公司账户关联）` : ''}`, 'ok');
+        const res = await api('/api/collections/flows/link', { method: 'POST', body: { company_id: App.state.companyId, project_code: key, flow_ids: ids } });
+        toast(`已关联 ${res.linked} 笔流水到项目「${key || '未分配项目'}」${crossN ? `（其中跨公司账户 ${crossN} 笔，已标记跨公司）` : ''}`, 'ok');
         m.close();
         if (onDone) onDone();
       } catch (e) { toast(e.message, 'err'); }

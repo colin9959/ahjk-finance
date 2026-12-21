@@ -379,3 +379,256 @@ def summary_workbook(data: dict, period_label: str, sheet_name="费用收支统�
     ws.freeze_panes = ws.cell(row=data_row + 1, column=3)
     ws.sheet_view.showGridLines = False
     return _save(wb)
+
+
+# ---------------------------------------------------------------------------
+# 供应商对账 / 项目回款明细（按附件「供应商对账、项目回款模板.xlsx」版式）
+# ---------------------------------------------------------------------------
+
+R_INK = "14231F"
+R_MUTED = "6F807A"
+R_MUTED2 = "9AA8A3"
+R_RED = "B5432F"
+R_GREEN = "12756A"
+R_AMBER = "7D5A22"
+R_SLATE = "31443E"
+R_LINK = "2A5D8F"
+R_FILL_SEC = PatternFill("solid", fgColor="E7F0EC")
+R_FILL_HEAD = PatternFill("solid", fgColor="EDF4F1")
+R_MONEY = '"¥"#,##0.00_);[Red]\\("¥"#,##0.00\\)'
+R_NUM = "#,##0.00"
+R_RATE = "0.00%"
+R_TAX = "0%"
+
+
+def _rc(ws, r, c, v, size=12, bold=False, color=None, fmt=None, align=None, fill=None, wrap=False):
+    cell = ws.cell(row=r, column=c, value=v)
+    cell.font = Font(name=SONG, size=size, bold=bold, color=color)
+    if fmt:
+        cell.number_format = fmt
+    if align:
+        cell.alignment = Alignment(horizontal=align, vertical="center", wrap_text=wrap)
+    else:
+        cell.alignment = Alignment(vertical="center", wrap_text=wrap)
+    if fill is not None:
+        cell.fill = fill
+    return cell
+
+
+def _reconcile_section(ws, name, invoices, rows, summary, date_from="", date_to="") -> int:
+    """写入「对账」sheet，返回最后一个使用行号。"""
+    widths = {"A": 12.5, "B": 14.5, "C": 27, "D": 8.5, "E": 12.5, "F": 18, "G": 32,
+              "H": 13, "I": 13.5, "J": 20, "K": 10, "L": 18}
+    for col, w in widths.items():
+        ws.column_dimensions[col].width = w
+    summary = summary or {}
+    inv_n = int(summary.get("invoice_count") or len(invoices))
+    inv_amt = float(summary.get("invoice_amount") or 0)
+    flow_n = int(summary.get("flow_count") or len(rows))
+    flow_inc = float(summary.get("flow_income") or 0)
+    flow_exp = float(summary.get("flow_expense") or 0)
+    excluded = int(summary.get("excluded_count") or 0)
+    debt = inv_amt - flow_exp + flow_inc
+
+    ws.merge_cells("A1:L1")
+    _rc(ws, 1, 1, f"对账 · {name}", size=17, bold=True, color=R_INK, align="left")
+    ws.row_dimensions[1].height = 30
+    sub = f"交易方名称与「{name}」匹配或已手动关联的流水 · 共 {flow_n} 笔"
+    if excluded:
+        sub += f" · 已自动过滤往来 / 工程款 {excluded} 笔"
+    if date_from or date_to:
+        sub += f" · 统计区间：{date_from or '最早'} 至 {date_to or '最新'}"
+    ws.merge_cells("A2:L2")
+    _rc(ws, 2, 1, sub, size=12, color=R_MUTED, align="left", wrap=True)
+    ws.row_dimensions[2].height = 20
+
+    # 统计区（3 行标签 / 4 行数值）
+    _rc(ws, 3, 1, "进项发票张数", color=R_MUTED)
+    ws.merge_cells("B3:E3")
+    _rc(ws, 3, 2, "含税金额", color=R_MUTED, align="center")
+    _rc(ws, 3, 6, "流水笔数", color=R_MUTED)
+    _rc(ws, 3, 8, "收入合计", color=R_MUTED)
+    _rc(ws, 3, 9, "支出合计", color=R_MUTED)
+    _rc(ws, 3, 10, "欠款金额", bold=True, color=R_MUTED, align="center")
+    _rc(ws, 4, 1, f"{inv_n}张", size=21, bold=True, color=R_INK)
+    _rc(ws, 4, 2, round(inv_amt, 2), fmt=R_NUM)
+    _rc(ws, 4, 6, f"{flow_n} 笔", size=21, bold=True, color=R_INK)
+    _rc(ws, 4, 8, round(flow_inc, 2), color=R_SLATE, fmt=R_MONEY)
+    _rc(ws, 4, 9, round(flow_exp, 2), color=R_SLATE, fmt=R_MONEY)
+    _rc(ws, 4, 10, round(debt, 2), color=(R_RED if debt > 0.005 else R_SLATE), fmt=R_MONEY)
+    ws.row_dimensions[4].height = 26
+    if excluded:
+        _rc(ws, 5, 6, f"已过滤往来 / 工程款 {excluded} 笔", color=R_MUTED2)
+    if excluded:
+        notice = (f"已按规则自动过滤类型为“往来”“工程款”的流水 {excluded} 笔；如需纳入其他交易方或上述被过滤类型的流水，"
+                  "请在系统中点击“手动查询流水关联”进行手动关联（手动查询不屏蔽流水类型）。")
+    else:
+        notice = "流水为交易方名称匹配或已手动关联的记录，未过滤到类型为“往来”“工程款”的流水。"
+    ws.merge_cells("A6:L6")
+    _rc(ws, 6, 1, notice, color=R_MUTED, align="left")
+
+    # 分区标题 + 表头
+    ws.merge_cells("A7:D7")
+    _rc(ws, 7, 1, "进项成本发票明细", fill=R_FILL_SEC, color=R_INK, align="center")
+    ws.merge_cells("E7:L7")
+    _rc(ws, 7, 5, "流水记录", fill=R_FILL_SEC, color=R_INK, align="center")
+    heads = ["开票日期", "含税金额", "发票类型", "税率", "日期", "所属账户", "交易方名称",
+             "收入", "支出", "明细", "类型", "关联"]
+    for j, h in enumerate(heads, start=1):
+        _rc(ws, 8, j, h, color=R_SLATE, fill=R_FILL_HEAD,
+            align=("center" if j in (1, 4, 8, 9, 12) else None))
+    ws.row_dimensions[8].height = 20
+
+    n = max(len(invoices), len(rows), 1)
+    for i in range(n):
+        r = 9 + i
+        ws.row_dimensions[r].height = 19
+        if i < len(invoices):
+            inv = invoices[i]
+            d = as_date(inv.get("date"))
+            if d not in (None, ""):
+                _rc(ws, r, 1, d, size=13, color=R_SLATE, fmt=DATE_FMT, align="center")
+            _rc(ws, r, 2, round(float(inv.get("amount_total") or 0), 2), size=13, color=R_RED, fmt=R_NUM)
+            _rc(ws, r, 3, inv.get("invoice_type") or "", color=R_AMBER, wrap=True)
+            rate = inv.get("tax_rate")
+            if rate in (None, ""):
+                _rc(ws, r, 4, "—", size=13, color=R_MUTED2, align="center")
+            else:
+                _rc(ws, r, 4, float(rate), size=13, color=R_INK, fmt=R_TAX, align="center")
+        if i < len(rows):
+            f = rows[i]
+            d = as_date(f.get("date"))
+            if d not in (None, ""):
+                _rc(ws, r, 5, d, size=13, color=R_SLATE, fmt=DATE_FMT, align="center")
+            _rc(ws, r, 6, f.get("account_label") or "", color=R_INK)
+            _rc(ws, r, 7, f.get("counterparty") or "", color=R_INK, wrap=True)
+            inc = float(f.get("income") or 0)
+            exp = float(f.get("expense") or 0)
+            if abs(inc) > 1e-9:
+                _rc(ws, r, 8, round(inc, 2), size=13, color=R_GREEN, fmt=R_NUM)
+            else:
+                _rc(ws, r, 8, "—", size=13, color=R_MUTED2, align="center")
+            if abs(exp) > 1e-9:
+                _rc(ws, r, 9, round(exp, 2), size=13, color=R_RED, fmt=R_NUM)
+            else:
+                _rc(ws, r, 9, "—", size=13, color=R_MUTED2, align="center")
+            _rc(ws, r, 10, f.get("detail") or "—", color=R_MUTED, wrap=True)
+            _rc(ws, r, 11, f.get("type") or "—", color=R_MUTED)
+            tag = "手动关联 取消关联" if f.get("linked") else "自动关联 取消关联"
+            _rc(ws, r, 12, tag, color=R_LINK)
+    return 8 + n
+
+
+def reconcile_workbook(name, invoices, rows, summary, date_from="", date_to="") -> io.BytesIO:
+    """供应商对账（「对账」sheet：统计 + 进项成本发票明细 / 流水记录左右并排）。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "对账"
+    ws.sheet_view.showGridLines = False
+    _reconcile_section(ws, name, invoices or [], rows or [], summary or {}, date_from, date_to)
+    return _save(wb)
+
+
+def _receipt_block(ws, start, block) -> int:
+    """写入一个项目回款明细块（开票信息 / 回款信息左右并排），返回下一块起始行。"""
+    code = block.get("code") or ""
+    name = block.get("name") or ""
+    invoices = block.get("invoices") or []
+    flows = block.get("flows") or []
+    s = block.get("summary") or {}
+    inv_amt = float(s.get("invoice_amount") or 0)
+    recv = float(s.get("received_amount") or 0)
+    out = inv_amt - recv
+    rate = (recv / inv_amt) if inv_amt else 0
+
+    r = start
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=11)
+    _rc(ws, r, 1, f"回款明细 · {code or '未分配项目'}", size=17, bold=True, color=R_INK, align="left")
+    ws.row_dimensions[r].height = 28
+    ws.merge_cells(start_row=r + 1, start_column=1, end_row=r + 1, end_column=11)
+    _rc(ws, r + 1, 1, name or "（未命名项目）", size=13, color=R_MUTED, align="left")
+    # 统计标签（第 3 行）与数值（第 4 行）
+    _rc(ws, r + 2, 1, "开票金额", color=R_MUTED2)
+    _rc(ws, r + 2, 3, "已收金额", color=R_MUTED2)
+    _rc(ws, r + 2, 5, "未收金额", color=R_MUTED2)
+    _rc(ws, r + 2, 7, "回款率", color=R_MUTED2)
+    _rc(ws, r + 3, 1, round(inv_amt, 2), size=19, bold=True, color=R_INK, fmt=R_MONEY)
+    _rc(ws, r + 3, 3, round(recv, 2), size=19, bold=True, color=R_GREEN, fmt=R_MONEY)
+    _rc(ws, r + 3, 5, round(out, 2), size=19, bold=True, color=R_RED, fmt=R_MONEY)
+    _rc(ws, r + 3, 7, round(rate, 6), color=R_SLATE, fmt=R_RATE)
+    ws.row_dimensions[r + 3].height = 26
+    _rc(ws, r + 4, 1, f"{len(invoices)} 张发票", color=R_MUTED)
+    _rc(ws, r + 4, 3, "按收款日期落入区间", color=R_MUTED)
+    # 分区标题（第 7 行）与表头（第 8 行）
+    ws.merge_cells(start_row=r + 6, start_column=1, end_row=r + 6, end_column=4)
+    _rc(ws, r + 6, 1, "开票信息", fill=R_FILL_SEC, color=R_INK, align="center")
+    ws.merge_cells(start_row=r + 6, start_column=5, end_row=r + 6, end_column=11)
+    _rc(ws, r + 6, 5, "回款信息", fill=R_FILL_SEC, color=R_INK, align="center")
+    heads = ["开票日期", "发票号码", "购买方单位名称", "开票金额（含税）",
+             "日期", "所属账户（公司）", "交易方名称", "收入金额", "明细", "类型", "关联"]
+    for j, h in enumerate(heads, start=1):
+        _rc(ws, r + 7, j, h, color=R_SLATE, fill=R_FILL_HEAD,
+            align=("center" if j in (1, 2, 3, 4, 8, 11) else None))
+    ws.row_dimensions[r + 7].height = 20
+    src_tag = {"auto": "自动关联", "flow": "手动关联", "manual": "手工录入"}
+    n = max(len(invoices), len(flows), 1)
+    for i in range(n):
+        rr = r + 8 + i
+        ws.row_dimensions[rr].height = 19
+        if i < len(invoices):
+            inv = invoices[i]
+            d = as_date(inv.get("date") or inv.get("receipt_date"))
+            if d not in (None, ""):
+                _rc(ws, rr, 1, d, size=13, color=R_SLATE, fmt=DATE_FMT, align="center")
+            _rc(ws, rr, 2, str(inv.get("invoice_no") or ""), size=12, color=R_SLATE, align="center")
+            _rc(ws, rr, 3, inv.get("buyer") or "", align="center", wrap=True)
+            _rc(ws, rr, 4, round(float(inv.get("amount") or 0), 2), size=13, color=R_SLATE,
+                fmt=R_NUM, align="center")
+        if i < len(flows):
+            f = flows[i]
+            d = as_date(f.get("receipt_date") or f.get("flow_date") or f.get("date"))
+            if d not in (None, ""):
+                _rc(ws, rr, 5, d, size=13, color=R_SLATE, fmt=DATE_FMT, align="center")
+            _rc(ws, rr, 6, f.get("account_label") or "", color=R_INK)
+            _rc(ws, rr, 7, f.get("counterparty") or "", color=R_INK, wrap=True)
+            _rc(ws, rr, 8, round(float(f.get("amount") or 0), 2), size=13, color=R_GREEN, fmt=R_NUM)
+            _rc(ws, rr, 9, f.get("detail") or "—", color=R_MUTED, wrap=True)
+            _rc(ws, rr, 10, f.get("type") or "—", color=R_MUTED)
+            _rc(ws, rr, 11, src_tag.get(f.get("source"), "手工录入"), color=R_LINK)
+    return r + 8 + n + 7  # 块间空 7 行
+
+
+def collection_detail_workbook(blocks, summary_spec=None, invoice_spec=None) -> io.BytesIO:
+    """项目回款导出：项目回款统计（数据表）+ 开票明细（数据表）+ 回款明细（模板分块版式）。"""
+    wb = Workbook()
+    wb.remove(wb.active)
+    if summary_spec:
+        ws = wb.create_sheet("项目回款统计")
+        ws.sheet_view.showGridLines = False
+        _fill_table_sheet(ws, summary_spec.get("title") or "项目回款统计", summary_spec["headers"],
+                          summary_spec["rows"], summary_spec.get("widths"),
+                          tuple(summary_spec.get("money_cols", ())), tuple(summary_spec.get("date_cols", ())),
+                          tuple(summary_spec.get("pct_cols", ())), summary_spec.get("subtitle", ""),
+                          tuple(summary_spec.get("center_cols", ())), tuple(summary_spec.get("wrap_cols", ())))
+    if invoice_spec:
+        ws = wb.create_sheet("开票明细")
+        ws.sheet_view.showGridLines = False
+        _fill_table_sheet(ws, invoice_spec.get("title") or "项目开票明细", invoice_spec["headers"],
+                          invoice_spec["rows"], invoice_spec.get("widths"),
+                          tuple(invoice_spec.get("money_cols", ())), tuple(invoice_spec.get("date_cols", ())),
+                          tuple(invoice_spec.get("pct_cols", ())), invoice_spec.get("subtitle", ""),
+                          tuple(invoice_spec.get("center_cols", ())), tuple(invoice_spec.get("wrap_cols", ())))
+    ws = wb.create_sheet("回款明细")
+    ws.sheet_view.showGridLines = False
+    widths = {"A": 22, "B": 16, "C": 28, "D": 18, "E": 14.5, "F": 20, "G": 26,
+              "H": 14.5, "I": 16, "J": 10, "K": 14}
+    for col, w in widths.items():
+        ws.column_dimensions[col].width = w
+    r = 1
+    for b in (blocks or []):
+        r = _receipt_block(ws, r, b)
+    if not blocks:
+        _rc(ws, 1, 1, "暂无回款明细", size=14, color=R_MUTED)
+    if not wb.sheetnames:
+        wb.create_sheet("回款明细")
+    return _save(wb)
