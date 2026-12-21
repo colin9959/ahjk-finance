@@ -1,4 +1,4 @@
-/* 审批模块：财务部-付款申请 / 开票申请 / 保证金申请；采购部-采购申请（列表、发起、详情审批流转、附件、打印导出） */
+/* 审批模块：财务部-付款申请 / 开票申请 / 保证金申请；工程部-采购申请（列表、发起、详情审批流转、附件、打印导出） */
 (function () {
   'use strict';
   const { api, esc, ico, qs, toast, loadingHtml, emptyHtml, noticeHtml, openModal, openDrawer, formModal, confirm,
@@ -6,24 +6,24 @@
 
   const KIND_CFG = {
     payment: {
-      page: 'approval_payment', title: '付款申请', deptTag: '财务部', deptErr: '请选择所在部门',
+      page: 'approval_payment', num: '02', title: '付款申请', deptTag: '财务部', deptErr: '请选择所在部门',
       desc: '项目付款 / 费用支付申请：选择项目与付款账户，填写付款事由、金额与收款单位；审批全部通过后推送财务部待办办理并上传回单。',
       notice: '所有人均可发起付款申请：按管理员配置的审批流程逐人审批，同意后流转至下一位，任一人退回则整单退回申请人（可修改后重新提交）；最后一位同意后审批结束，推送至<b>财务部首页待办</b>办理并上传回单（<code>附件/财务/[项目编码]/付款/回单/[当天日期]</code>）。<b>审批全部通过后支持打印与导出 PDF</b>。',
     },
     invoice: {
-      page: 'approval_invoice', title: '开票申请', deptTag: '财务部', deptErr: '请选择所在部门',
+      page: 'approval_invoice', num: '04', title: '开票申请', deptTag: '财务部', deptErr: '请选择所在部门',
       desc: '开票申请：选择项目、填写开票金额、发票类型、税率、销售方 / 购方信息；审批全部通过后推送财务部待办办理并上传发票。',
       notice: '所有人均可发起开票申请：逐人审批，任一人退回则整单退回申请人（可修改后重新提交）；最后一位同意后审批结束，推送至<b>财务部首页待办</b>办理并上传发票（<code>附件/财务/[项目编码]/开票/[当天日期]</code>）。<b>审批全部通过后支持打印与导出 PDF</b>。',
     },
     deposit: {
-      page: 'approval_deposit', title: '保证金申请', deptTag: '财务部', deptErr: '请选择所在部门',
+      page: 'approval_deposit', num: '08', title: '保证金申请', deptTag: '财务部', deptErr: '请选择所在部门',
       desc: '保证金转账申请：项目名称可自定义填写，选择转出账户与收款账户；审批全部通过后推送财务部待办办理并上传回单。',
       notice: '所有人均可发起保证金申请：逐人审批，任一人退回则整单退回申请人（可修改后重新提交）；最后一位同意后审批结束，推送至<b>财务部首页待办</b>办理并上传回单（<code>附件/财务/保证金/[项目名称]/[当天日期]</code>）。<b>审批全部通过后支持打印与导出 PDF</b>。',
     },
     purchase: {
-      page: 'approval_purchase', title: '采购申请', deptTag: '采购部', deptErr: '请选择申请部门',
+      page: 'approval_purchase', num: '12', title: '采购申请', deptTag: '工程部', deptErr: '请选择申请部门',
       desc: '采购申请：选择项目编码、填写采购内容、申请部门、采购批数与期望交付日期；审批全部通过后推送采购申请人待办：上传收货单（可选）-填写收货时间-点击确认收货。',
-      notice: '所有人均可发起采购申请：逐人审批，任一人退回则整单退回申请人（可修改后重新提交）；最后一位同意后审批结束，推送至<b>首页采购部该笔采购申请人待办</b>：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”（收货单存放 <code>附件/采购/[项目编码]/[采购内容]/收货单/[当天日期]</code>）。<b>审批全部通过后支持打印与导出 PDF</b>。',
+      notice: '所有人均可发起采购申请：逐人审批，任一人退回则整单退回申请人（可修改后重新提交）；最后一位同意后审批结束，推送至<b>首页工程部该笔采购申请人待办</b>：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”（收货单存放 <code>附件/采购/[项目编码]/[采购内容]/收货单/[当天日期]</code>）。<b>审批全部通过后支持打印与导出 PDF</b>。',
     },
   };
 
@@ -180,7 +180,7 @@
 
     const head =
       `<div class="page-head">` +
-      `<div><div class="page-title"><span class="num-tag">${esc(cfg.deptTag)}</span>${esc(cfg.title)}</div>` +
+      `<div><div class="page-title"><span class="num-tag">${esc(cfg.deptTag)}${cfg.num ? ' ' + esc(cfg.num) : ''}</span>${esc(cfg.title)}</div>` +
       `<div class="page-desc">${esc(cfg.desc)}</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-act="refresh">${ico('refresh')}刷新</button>` +

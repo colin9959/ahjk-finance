@@ -1,4 +1,4 @@
-/* 首页：部门概览与待办（财务部余额 / 保证金 / 待办；采购部待办；综合部证书预警；待我审批） */
+/* 首页：部门概览与待办（财务部余额 / 保证金 / 待办；工程部采购待办；综合部证书预警；待我审批；手机端优先展示待审批与提醒） */
 (function () {
   'use strict';
   const { api, esc, fmtNum, ico, qs, loadingHtml } = App;
@@ -15,7 +15,8 @@
   };
 
   let seq = 0;
-  function reset() { seq++; }
+  let mobileDesktopView = false;
+  function reset() { seq++; mobileDesktopView = false; }
 
   function money(v) {
     const n = Number(v || 0);
@@ -44,7 +45,7 @@
     ).join('') + `</div>`;
   }
 
-  // 待办条目（财务部 / 采购部）：点击直接打开对应审批详情
+  // 待办条目（财务部 / 工程部）：点击直接打开对应审批详情
   function todoItemHtml(x, goText) {
     const page = PAGE_OF_KIND[x.kind] || 'approval_payment';
     const title = x.project_name || x.summary || x.kind_label;
@@ -121,8 +122,8 @@
   function purchaseBlock(d, data) {
     const list = (data.todos && data.todos.purchase) || [];
     return (
-      `<div class="dept-note">采购申请审批全部通过后，推送至该笔采购申请人的「采购部待办事项」：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”。</div>` +
-      `<div class="dept-sec-title">采购部待办事项${list.length ? `（${list.length}）` : ''}</div>` +
+      `<div class="dept-note">采购申请审批全部通过后，推送至该笔采购申请人的「工程部待办事项」：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”。</div>` +
+      `<div class="dept-sec-title">工程部待办事项${list.length ? `（${list.length}）` : ''}</div>` +
       (list.length
         ? `<div class="todo-list">${list.map((x) => todoItemHtml(x, '去确认收货')).join('')}</div>`
         : `<div class="dept-ok">${ico('check')}暂无待确认收货的采购事项</div>`)
@@ -158,7 +159,153 @@
     );
   }
 
+  // ------------------------------------------------------------------ 手机端首页（v1.3.9）
+  // 手机网页登录后：待我审批（最醒目）→ 我的待办 → 主要提醒事项 → 全部功能九宫格
+  function mobileReminders(data) {
+    const depts = data.departments || [];
+    const fin = depts.find((d) => d.key === 'finance');
+    const gen = depts.find((d) => d.key === 'general');
+    const finOv = fin && fin.overview;
+    const genOv = gen && gen.overview;
+    const items = [];
+    if (finOv && (finOv.deposit_pending_count || 0) > 0) {
+      items.push({
+        cls: 'gold', ico: 'shield',
+        title: `保证金待退还 ${finOv.deposit_pending_count} 笔 · ${money(finOv.deposit_pending)}`,
+        sub: '财务部 · 保证金查询 · 点击查看明细',
+        href: '#/guarantee',
+      });
+    }
+    if (genOv) {
+      const urgent = (genOv.urgent_items || []).slice(0, 5);
+      urgent.forEach((x) => {
+        const days = x.days_left;
+        const tail = days == null ? '' : (days < 0 ? `已过期 ${Math.abs(days)} 天` : `剩 ${days} 天`);
+        items.push({
+          cls: x.state === 'expired' ? 'red' : 'gold', ico: 'clock',
+          title: `${x.kind === 'person' ? '人员证书' : '公司证书'} · ${x.name || ''}`,
+          sub: `${x.expiry_date || ''}${tail ? ' · ' + tail : ''} · 点击查看证书统计`,
+          href: '#/certificates',
+        });
+      });
+      const more = Math.max(0, (genOv.cert_urgent_count || 0) + (genOv.cert_expired_count || 0) - urgent.length);
+      if (more > 0) {
+        items.push({
+          cls: 'red', ico: 'clock',
+          title: `还有 ${more} 项证书 3 个月内到期或已过期`,
+          sub: '综合部 · 证书统计 · 点击查看全部',
+          href: '#/certificates',
+        });
+      }
+    }
+    return items;
+  }
+
+  function mobileTodoHtml(data) {
+    const todos = data.todos || {};
+    const fin = todos.finance || [];
+    const pur = todos.purchase || [];
+    const parts = [];
+    if (isFinanceUser(data)) {
+      parts.push(
+        `<div class="m-sec-title">财务部待办${fin.length ? `（${fin.length}）` : ''}</div>` +
+        (fin.length
+          ? `<div class="todo-list">${fin.map((x) => todoItemHtml(x, '去办理')).join('')}</div>`
+          : `<div class="dept-ok">${ico('check')}暂无待办理的付款 / 开票 / 保证金事项</div>`)
+      );
+    }
+    if (data.is_admin || pur.length) {
+      parts.push(
+        `<div class="m-sec-title">工程部待办${pur.length ? `（${pur.length}）` : ''}</div>` +
+        (pur.length
+          ? `<div class="todo-list">${pur.map((x) => todoItemHtml(x, '去确认收货')).join('')}</div>`
+          : `<div class="dept-ok">${ico('check')}暂无待确认收货的采购事项</div>`)
+      );
+    }
+    if (!parts.length) return `<div class="dept-ok">${ico('check')}暂无待办事项</div>`;
+    return parts.join('');
+  }
+
+  function paintMobile(container, data) {
+    const depts = data.departments || [];
+    const user = data.user || {};
+    const appTodos = (data.todos && data.todos.approval) || [];
+    const mods = [];
+    depts.forEach((d) => (d.modules || []).forEach((m) => mods.push(m)));
+    if (data.is_admin) {
+      mods.push({ key: 'users', name: '用户设置', _ico: 'user' });
+      mods.push({ key: 'types', name: '费用类型管理', _ico: 'sliders' });
+    }
+    const grid = mods.length
+      ? `<div class="m-grid" data-m-grid>` + mods.map((m) =>
+          `<a class="m-grid-item" href="#/${esc(m.key)}"><span class="m-grid-ico">${ico(m._ico || MOD_ICON[m.key] || 'layers')}</span>` +
+          `<span class="m-grid-name">${esc(m.name)}</span></a>`
+        ).join('') + `</div>`
+      : `<div class="dept-empty">暂无可访问模块，请联系管理员在「用户设置」中分配权限。</div>`;
+
+    const approveBody = appTodos.length
+      ? `<div class="todo-list">${appTodos.map(approveTodoHtml).join('')}</div>`
+      : `<div class="dept-ok">${ico('check')}暂无待您审批的事项</div>`;
+
+    const reminders = mobileReminders(data);
+    const remindBody = reminders.length
+      ? `<div class="m-remind-list">` + reminders.map((r) =>
+          `<a class="m-remind-item ${r.cls}" href="${r.href}"><span class="m-remind-ico">${ico(r.ico)}</span>` +
+          `<span class="m-remind-main"><span class="m-remind-title">${esc(r.title)}</span><span class="m-remind-sub">${esc(r.sub)}</span></span>` +
+          `<span class="m-remind-go">${ico('chevron', 14)}</span></a>`
+        ).join('') + `</div>`
+      : `<div class="dept-ok">${ico('check')}暂无需要关注的提醒事项</div>`;
+
+    const roleText = data.is_admin ? '管理员' : '普通用户';
+    const deptList = (user.departments || []).length ? ` · ${esc((user.departments || []).join(' / '))}` : '';
+    const dateText = App.todayStr ? App.todayStr() : '';
+
+    container.innerHTML =
+      `<div class="m-home">` +
+        `<div class="m-home-head">` +
+          `<div class="m-home-hi">您好，<b>${esc(user.username || '')}</b><span class="badge outline">${roleText}${deptList}</span></div>` +
+          `<div class="m-home-sub">${esc(App.companyName() || '')}${dateText ? ' · ' + dateText : ''} · 点击待审批事项可直接打开办理</div>` +
+        `</div>` +
+        `<div class="card m-approve-card${appTodos.length ? ' has' : ''}">` +
+          `<div class="m-card-head">` +
+            `<div class="m-card-title">${ico('stamp')}待我审批${appTodos.length ? `<span class="m-badge">${appTodos.length}</span>` : ''}</div>` +
+            `<span class="m-card-tip">${appTodos.length ? '优先处理' : '当前无待审批'}</span>` +
+          `</div>` +
+          `<div class="m-card-body">${approveBody}</div>` +
+        `</div>` +
+        `<div class="card m-sec-card">` +
+          `<div class="m-card-head"><div class="m-card-title">${ico('inbox')}我的待办</div></div>` +
+          `<div class="m-card-body">${mobileTodoHtml(data)}</div>` +
+        `</div>` +
+        `<div class="card m-sec-card">` +
+          `<div class="m-card-head"><div class="m-card-title">${ico('alert')}主要提醒事项${reminders.length ? `<span class="m-badge soft">${reminders.length}</span>` : ''}</div></div>` +
+          `<div class="m-card-body">${remindBody}</div>` +
+        `</div>` +
+        `<div class="card m-sec-card">` +
+          `<div class="m-card-head"><div class="m-card-title">${ico('layers')}全部功能</div>` +
+            `<button class="btn link sm" type="button" data-m-act="dept">按部门查看概览</button></div>` +
+          `<div class="m-card-body">${grid}</div>` +
+        `</div>` +
+      `</div>`;
+
+    bindApprovalClicks(container);
+    const deptBtn = container.querySelector('[data-m-act="dept"]');
+    if (deptBtn) deptBtn.addEventListener('click', () => {
+      mobileDesktopView = true;
+      paint(container, data);
+    });
+  }
+
+  function bindApprovalClicks(container) {
+    container.querySelectorAll('[data-approval-id]').forEach((el) => el.addEventListener('click', (e) => {
+      if (typeof App.openApproval !== 'function') return;
+      e.preventDefault();
+      App.openApproval(el.dataset.approvalKind, Number(el.dataset.approvalId));
+    }));
+  }
+
   function paint(container, data) {
+    if (App.isMobile() && !mobileDesktopView) { paintMobile(container, data); return; }
     const depts = data.departments || [];
     const user = data.user || {};
     const todos = data.todos || {};
@@ -210,16 +357,19 @@
       `<div class="page-title"><span class="num-tag">首页</span>企业自用办公系统</div>` +
       `<div class="page-desc">${esc(App.companyName() || '')} · 欢迎，<b>${esc(user.username || '')}</b>（${roleText}${deptText}${titleText}）。按部门查看概览、待办与模块入口，点击待办可直接打开对应审批申请。</div>` +
       `</div>` +
-      `<div class="page-actions"><span class="badge outline">${data.is_admin ? '全部模块' : `已开通 ${(user.permissions || []).length} 个模块`}</span></div>` +
+      `<div class="page-actions"><span class="badge outline">${data.is_admin ? '全部模块' : `已开通 ${(user.permissions || []).length} 个模块`}</span>` +
+      (App.isMobile() ? `<button class="btn soft sm" type="button" data-m-act="mhome">${ico('arrow', 13)}返回手机版首页</button>` : '') +
+      `</div>` +
       `</div>` +
       todoCard +
       (depts.length || adminCard ? `<div class="dept-grid">${cards}${adminCard}</div>` : '<div class="card"><div class="empty">暂无可访问的部门与模块</div></div>');
 
-    container.querySelectorAll('[data-approval-id]').forEach((el) => el.addEventListener('click', (e) => {
-      if (typeof App.openApproval !== 'function') return;
-      e.preventDefault();
-      App.openApproval(el.dataset.approvalKind, Number(el.dataset.approvalId));
-    }));
+    bindApprovalClicks(container);
+    const backBtn = container.querySelector('[data-m-act="mhome"]');
+    if (backBtn) backBtn.addEventListener('click', () => {
+      mobileDesktopView = false;
+      paint(container, data);
+    });
   }
 
   async function render(container) {

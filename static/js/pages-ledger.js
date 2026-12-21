@@ -99,7 +99,7 @@
 
     container.innerHTML =
       `<div class="page-head">` +
-      `<div><div class="page-title"><span class="num-tag">01</span>流水表</div>` +
+      `<div><div class="page-title"><span class="num-tag">10</span>流水表</div>` +
       `<div class="page-desc">每个银行账户独立建账。支持导入中行、建行、徽商银行等下载的流水表格并自动识别归类；已导入流水可删除（需两次确认）；也可导入已有日常流水表，遇到日期、交易方、金额相同的记录会提示覆盖或跳过。可按<b>交易方名称</b>模糊查询某个对方单位的全部流水（支持下拉选择已有交易方），导出 Excel 会带上当前筛选条件。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn ghost" type="button" data-act="batches">${ico('clock')}导入记录</button>` +

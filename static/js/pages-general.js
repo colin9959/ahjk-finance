@@ -1153,7 +1153,7 @@
   // 系统管理 · 用户设置（仅管理员）
   // =====================================================================
   const U = { users: null, modules: null, deptOptions: [], permLevels: [], resetRequests: [] };
-  const DEPT_LABEL = { finance: '财务部', business: '业务部', general: '综合部', purchase: '采购部' };
+  const DEPT_LABEL = { finance: '财务部', business: '业务部', general: '综合部', purchase: '工程部' };
   const DEFAULT_DEPTS = ['综合部', '财务部', '采购部', '工程部', '经营部'];
   const DEFAULT_PERM_LEVELS = [
     { key: 'all', name: '全部' },
@@ -1209,7 +1209,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">系统管理</span>用户设置</div>` +
-      `<div class="page-desc">管理员可新增普通用户，设置<b>所属部门（可多选）</b>与<b>职务</b>，并为普通用户分配可访问的模块及每个模块的<b>权限级别</b>（全部 / 只浏览 / 只新增不可删除）；未开通的模块在侧栏隐藏，接口也会拒绝访问。审批模块（付款/开票/保证金/采购申请）默认对所有登录用户开放。管理员账号拥有全部模块权限，密码请在右上角账号菜单中修改。<b>管理员为普通用户创建账号或重置密码时设置的均为初始密码，用户登录后须重新设置登录密码。</b></div></div>` +
+      `<div class="page-desc">管理员可新增普通用户，设置<b>所属部门（可多选）</b>与<b>职务</b>，并为普通用户分配可访问的模块及每个模块的<b>权限级别</b>（全部 / 只浏览 / 只新增不可删除）；未开通的模块在侧栏隐藏，接口也会拒绝访问。审批模块（付款/开票/保证金/采购申请）默认对所有登录用户开放。管理员账号拥有全部模块权限（侧栏财务部模块按 01–11 编号排列，工程部 12 采购申请排在其后），密码与登录二次验证请在右上角账号菜单中设置。<b>管理员为普通用户创建账号或重置密码时设置的均为初始密码，用户登录后须重新设置登录密码。</b></div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-users-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn primary" type="button" data-users-act="new">${ico('plus')}新增普通用户</button>` +
@@ -1316,7 +1316,7 @@
     const lvMap = isEdit ? (rec.permission_levels || {}) : {};
     const levelOpts = U.permLevels && U.permLevels.length ? U.permLevels : DEFAULT_PERM_LEVELS;
     const hasDept = new Set(isEdit ? (rec.departments || []) : []);
-    const groups = isAdminRow ? '' : ['finance', 'business', 'general', 'purchase'].map((dept) => {
+    const groups = isAdminRow ? '' : ['finance', 'purchase', 'business', 'general'].map((dept) => {
       const arr = mods.filter((m) => m.dept === dept && !m.public);
       if (!arr.length) return '';
       return (

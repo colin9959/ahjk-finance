@@ -1264,10 +1264,10 @@ def api_cert_export():
 # ===========================================================================
 
 DEPT_ORDER = [
-    {"key": "finance", "name": "财务部", "desc": "日常账务 · 项目与发票 · 统计与分析 · 付款/开票/保证金申请"},
+    {"key": "finance", "name": "财务部", "desc": "项目编码 · 付款/开票/保证金申请 · 账务 · 统计与分析"},
+    {"key": "purchase", "name": "工程部", "desc": "采购申请 · 收货单办理"},
     {"key": "business", "name": "业务部", "desc": "合作项目结算"},
     {"key": "general", "name": "综合部", "desc": "仓管台账 · 证书统计"},
-    {"key": "purchase", "name": "采购部", "desc": "采购申请 · 收货单办理"},
 ]
 
 
@@ -1320,7 +1320,7 @@ def api_home_overview():
                 "warn_items": cert["warn_items"][:8],
             }
 
-        # 审批待办：财务部待办（上传回单 / 发票）、采购部待办（申请人上传收货单）、待我审批
+        # 审批待办：财务部待办（上传回单 / 发票）、工程部采购待办（申请人上传收货单）、待我审批
         todos = todos_for_home(conn, cid, row)
         user_public = {
             "id": row["id"], "username": row["username"], "role": row["role"],

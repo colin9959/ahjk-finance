@@ -23,8 +23,8 @@
     users: { title: '用户设置', perm: 'admin', render: (c) => App.Pages.users.render(c) },
     types: { title: '费用类型管理', perm: 'admin', render: (c) => renderTypes(c) },
   };
-  const PAGE_ORDER = ['home', 'ledger', 'reimburse', 'projects', 'invoices', 'parties', 'collections', 'guarantee', 'summary',
-    'approval_payment', 'approval_invoice', 'approval_deposit', 'biz_settlement', 'warehouse', 'certificates', 'approval_purchase', 'users', 'types'];
+  const PAGE_ORDER = ['home', 'projects', 'approval_payment', 'reimburse', 'approval_invoice', 'invoices', 'parties',
+    'collections', 'approval_deposit', 'guarantee', 'ledger', 'summary', 'approval_purchase', 'biz_settlement', 'warehouse', 'certificates', 'users', 'types'];
 
   let currentPage = '';
   let certAlertShowing = false;
@@ -118,6 +118,7 @@
       }
     }
     currentPage = page;
+    if (typeof App.closeSidebar === 'function') App.closeSidebar();
     document.querySelectorAll('.nav-item').forEach((el) => el.classList.toggle('active', el.dataset.page === page));
     const crumb = document.getElementById('topbar-page');
     if (crumb) crumb.textContent = meta.title;
@@ -171,24 +172,25 @@
       title: '使用说明',
       size: 'lg',
       html:
-        `<div class="notice info">${ico('info')}<div>本软件为「安徽交科 · 企业自用办公系统」，所有数据保存在 <code>data/finance.db</code>（SQLite）中，无需联网、不会上传。系统分为<b>财务部</b>、<b>业务部</b>、<b>综合部</b>、<b>采购部</b> 四个部门，管理员可在「用户设置」中为普通用户设置所属部门（可多选）与职务，并分配可访问的模块；可在右上角账号菜单 →「自动备份」中设置定时自动备份（本机目录，可选上传到自己的 WebDAV 网盘）。</div></div>` +
+        `<div class="notice info">${ico('info')}<div>本软件为「安徽交科 · 企业自用办公系统」，所有数据保存在 <code>data/finance.db</code>（SQLite）中，无需联网、不会上传。系统分为<b>财务部</b>、<b>工程部</b>、<b>业务部</b>、<b>综合部</b> 四个部门，管理员可在「用户设置」中为普通用户设置所属部门（可多选）与职务，并分配可访问的模块；可在右上角账号菜单 →「自动备份」中设置定时自动备份（本机目录，可选上传到自己的 WebDAV 网盘）。</div></div>` +
         `<div class="mini-title"><span>部门与模块</span><span class="line"></span></div>` +
         `<div class="help-steps">` +
-        `<div class="help-step"><div class="n">财务部</div><div class="t">日常账务 · 项目与发票 · 统计与分析 · 审批</div><div class="d">流水表、报销登记、项目编码库、发票查询统计、供应商库、项目回款统计、保证金查询、汇总查询统计，以及付款申请、开票申请、保证金申请。审批全部通过后推送财务部首页待办办理并上传回单 / 发票。</div></div>` +
-        `<div class="help-step"><div class="n">业务部</div><div class="t">合作项目结算</div><div class="d">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票 PDF / 税务局导出 Excel 识别，也可手动录入；数据独立保存，不写入财务部发票查询统计。可按项目编号查询并导出与《合作项目结算》同版式的 Excel。</div></div>` +
-        `<div class="help-step"><div class="n">综合部</div><div class="t">仓管台账 · 证书统计</div><div class="d">仓管台账包含参数表、入库记录、出库记录、库存统计四个小模块，支持导入现有《仓库台账》Excel；出库记录可按项目编码查询与导出，四类数据均支持批量删除。证书统计分为公司证书与人员证书，记录有效期，到期前 6 个月开始预警，剩余 3 个月或已过期时每次进入证书统计栏目会弹窗提醒（仓管台账不弹窗）。</div></div>` +
-        `<div class="help-step"><div class="n">采购部</div><div class="t">采购申请 · 确认收货</div><div class="d">所有人可发起采购申请，按管理员配置的审批流程逐人审批；全部同意后推送至首页采购部该笔采购申请人待办：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”。审批完成后支持打印与导出 PDF。</div></div>` +
+        `<div class="help-step"><div class="n">财务部</div><div class="t">项目与发票 · 账务 · 统计与分析 · 审批</div><div class="d">01 项目编码库、02 付款申请、03 报销登记、04 开票申请、05 发票查询统计、06 供应商库、07 项目回款统计、08 保证金申请、09 保证金查询、10 流水表、11 汇总查询统计。付款 / 开票 / 保证金申请审批全部通过后推送财务部首页待办办理并上传回单 / 发票。</div></div>` +
+        `<div class="help-step"><div class="n">工程部</div><div class="t">12 采购申请 · 确认收货</div><div class="d">所有人可发起采购申请，按管理员配置的审批流程逐人审批；全部同意后推送至首页工程部该笔采购申请人待办：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”。审批完成后支持打印与导出 PDF。</div></div>` +
+        `<div class="help-step"><div class="n">业务部</div><div class="t">13 合作项目结算</div><div class="d">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票 PDF / 税务局导出 Excel 识别，也可手动录入；数据独立保存，不写入财务部发票查询统计。可按项目编号查询并导出与《合作项目结算》同版式的 Excel。</div></div>` +
+        `<div class="help-step"><div class="n">综合部</div><div class="t">14 仓管台账 · 15 证书统计</div><div class="d">仓管台账包含参数表、入库记录、出库记录、库存统计四个小模块，支持导入现有《仓库台账》Excel；出库记录可按项目编码查询与导出，四类数据均支持批量删除。证书统计分为公司证书与人员证书，记录有效期，到期前 6 个月开始预警，剩余 3 个月或已过期时每次进入证书统计栏目会弹窗提醒（仓管台账不弹窗）。</div></div>` +
         `</div>` +
         `<div class="mini-title"><span>审批模块</span><span class="line"></span></div>` +
         `<ul class="help-list">` +
         `<li><b>发起与审批：</b>付款申请、开票申请、保证金申请、采购申请对所有登录用户开放；按管理员在「审批流程设置」中配置的流程逐人审批（管理员发起时还可单独调整本单审批人），同意后流转至下一位，任一人退回则整单退回申请人（可修改后重新提交），最后一位同意后审批结束。</li>` +
-        `<li><b>办理待办：</b>财务类申请（付款 / 开票 / 保证金）审批结束后推送到财务部人员首页「财务部待办事项」，由财务部人员上传回单（<code>附件/财务/[项目编码]/付款/回单/[当天日期]</code>）或发票（<code>附件/财务/[项目编码]/开票/[当天日期]</code>）、保证金回单（<code>附件/财务/保证金/[项目名称]/[当天日期]</code>）；采购申请推送到首页采购部申请人的待办，需办理“上传收货单（可选）-填写收货时间-点击确认收货”（收货单存放于 <code>附件/采购/[项目编码]/[采购内容]/收货单/[当天日期]</code>），点击确认收货后该申请才标记为已完成。</li>` +
+        `<li><b>办理待办：</b>财务类申请（付款 / 开票 / 保证金）审批结束后推送到财务部人员首页「财务部待办事项」，由财务部人员上传回单（<code>附件/财务/[项目编码]/付款/回单/[当天日期]</code>）或发票（<code>附件/财务/[项目编码]/开票/[当天日期]</code>）、保证金回单（<code>附件/财务/保证金/[项目名称]/[当天日期]</code>）；采购申请推送到首页工程部申请人的待办，需办理“上传收货单（可选）-填写收货时间-点击确认收货”（收货单存放于 <code>附件/采购/[项目编码]/[采购内容]/收货单/[当天日期]</code>），点击确认收货后该申请才标记为已完成。</li>` +
         `<li><b>打印与导出：</b>审批全部通过后，详情内可打印 / 导出 PDF（单张审批单，版式参照《审批格式》模板），列表页可按筛选条件导出 Excel。</li>` +
         `</ul>` +
         `<div class="mini-title"><span>首页与账号</span><span class="line"></span></div>` +
         `<ul class="help-list">` +
-        `<li><b>首页概览：</b>登录后默认显示部门卡片、待办与概览——财务部显示账户余额合计、保证金待退还金额与财务部待办事项；采购部显示采购部待办事项；综合部显示证书数量与临期预警；另有「待我审批」待办列表。</li>` +
+        `<li><b>首页概览：</b>登录后默认显示部门卡片、待办与概览——财务部显示账户余额合计、保证金待退还金额与财务部待办事项；工程部显示待确认收货的采购事项；综合部显示证书数量与临期预警；另有「待我审批」待办列表。手机端网页登录后首页自动改为「待我审批」→「我的待办」→「主要提醒事项」→「全部功能」的顺序，方便手机办理审批。</li>` +
         `<li><b>管理员账号：</b>首次进入系统时可自定义管理员用户名（留空默认「安徽交科」）并设置密码；管理员可新增普通用户，设置所属部门（可多选）与职务，并勾选可访问的模块；审批模块默认对所有登录用户开放。</li>` +
+        `<li><b>登录二次验证（管理员）：</b>管理员可在右上角账号菜单 →「登录二次验证」中开启 TOTP 动态验证码（用手机验证器 App 扫描二维码绑定），开启后管理员登录需在密码之后再输入 6 位动态码；同时生成一次性恢复码，请妥善保存，手机丢失时可用恢复码登录，也可用命令行 <code>--reset-password</code> 重置管理员密码并关闭二次验证。普通用户登录流程不变。</li>` +
         `<li><b>普通用户密码：</b>管理员创建用户时设置的密码、以及管理员重置的密码均为<b>初始密码</b>，用户登录后需先重新设置登录密码才能使用系统；若忘记密码，可在登录页点击「忘记密码」提交申请，由管理员在「用户设置」中查看并重新设置新的初始密码，用户用新的登录密码登录后需再次设置新的登录密码。登录后也可在右上角账号菜单修改自己的登录密码。</li>` +
         `</ul>` +
         `<div class="mini-title"><span>常见问题</span><span class="line"></span></div>` +
@@ -661,6 +663,8 @@
     });
     const btnUsers = document.getElementById('btn-users');
     if (btnUsers) btnUsers.hidden = !App.state.isAdmin;
+    const btn2fa = document.getElementById('btn-2fa');
+    if (btn2fa) btn2fa.hidden = !App.state.isAdmin;
     const popRole = document.getElementById('user-pop-role');
     if (popRole) popRole.textContent = App.state.isAdmin ? '管理员' : '普通用户';
   }
@@ -678,6 +682,7 @@
       auth.info = {
         initialized: !!st.initialized, user: st.user || null,
         adminUsername: st.admin_username || '安徽交科', modules: st.modules || [],
+        totp_enabled: !!st.totp_enabled, twofa_pending: !!st.twofa_pending,
       };
       applyAuth(st.user, st.modules);
     } catch (e) {
@@ -708,11 +713,13 @@
     const setupForm = document.getElementById('setup-form');
     const loginForm = document.getElementById('login-form');
     const ff = document.getElementById('forcepw-form');
+    const tf = document.getElementById('totp-form');
     document.getElementById('app').hidden = true;
     root.hidden = false;
     document.body.classList.add('login-open');
     setupForm.hidden = true;
     loginForm.hidden = true;
+    if (tf) tf.hidden = true;
     if (ff) {
       ff.hidden = false;
       ff.querySelector('[name="new_password"]').value = '';
@@ -735,6 +742,7 @@
     const setupForm = document.getElementById('setup-form');
     const loginForm = document.getElementById('login-form');
     const forceForm = document.getElementById('forcepw-form');
+    const totpForm = document.getElementById('totp-form');
     const initialized = !!auth.info.initialized;
     document.getElementById('app').hidden = true;
     root.hidden = false;
@@ -742,11 +750,36 @@
     setupForm.hidden = initialized;
     loginForm.hidden = !initialized;
     if (forceForm) forceForm.hidden = true;
+    if (totpForm) totpForm.hidden = true;
     setLoginErr('setup-err', '');
     setLoginErr('login-err', '');
     App.renderIcons(root);
     const target = initialized ? loginForm.querySelector('[name="password"]') : setupForm.querySelector('[name="password"]');
     if (target) setTimeout(() => target.focus(), 60);
+  }
+
+  // 管理员登录第二步：手机验证器动态码 / 恢复码
+  function showTotpForm(username) {
+    const root = document.getElementById('login-root');
+    const setupForm = document.getElementById('setup-form');
+    const loginForm = document.getElementById('login-form');
+    const forceForm = document.getElementById('forcepw-form');
+    const tf = document.getElementById('totp-form');
+    document.getElementById('app').hidden = true;
+    root.hidden = false;
+    document.body.classList.add('login-open');
+    if (setupForm) setupForm.hidden = true;
+    if (loginForm) loginForm.hidden = true;
+    if (forceForm) forceForm.hidden = true;
+    if (!tf) return;
+    tf.hidden = false;
+    const input = tf.querySelector('[name="code"]');
+    if (input) input.value = '';
+    setLoginErr('totp-err', '');
+    const hint = document.getElementById('totp-hint');
+    if (hint) hint.textContent = `管理员账号「${username || ''}」已开启登录二次验证，请输入手机验证器中的 6 位动态验证码（手机不在身边时可输入一枚恢复码）`;
+    App.renderIcons(root);
+    if (input) setTimeout(() => input.focus(), 60);
   }
 
   function hideLogin() {
@@ -757,6 +790,7 @@
 
   function clearAppView() {
     resetAllPages();
+    if (typeof App.closeSidebar === 'function') App.closeSidebar();
     const container = document.getElementById('page');
     if (container) container.innerHTML = '';
     const pop = document.getElementById('user-pop');
@@ -826,6 +860,14 @@
       btn.textContent = '正在登录…';
       try {
         const res = await api('/api/auth/login', { method: 'POST', body: { username: u, password: p }, allow401: true });
+        if (res && res.need_2fa) {
+          // 管理员已开启二次验证：进入第二步输入动态码
+          auth.info = { initialized: true, user: null, adminUsername: res.username || u, modules: auth.info.modules || [], twofa_pending: true };
+          applyAuth(null);
+          pInput.value = '';
+          showTotpForm(res.username || u);
+          return;
+        }
         auth.info = { initialized: true, user: res.user, adminUsername: res.user.username, modules: auth.info.modules || [] };
         applyAuth(res.user, auth.info.modules);
         pInput.value = '';
@@ -845,6 +887,46 @@
         btn.textContent = '登 录';
       }
     });
+
+    // 管理员登录二次验证（动态码 / 恢复码）
+    const totpForm = document.getElementById('totp-form');
+    if (totpForm) {
+      const codeInput = totpForm.querySelector('[name="code"]');
+      totpForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        setLoginErr('totp-err', '');
+        const code = (codeInput.value || '').trim();
+        if (!code) { setLoginErr('totp-err', '请输入 6 位动态验证码或恢复码'); return; }
+        const btn = document.getElementById('totp-btn');
+        btn.disabled = true;
+        btn.textContent = '正在验证…';
+        try {
+          const res = await api('/api/auth/login-2fa', { method: 'POST', body: { code }, allow401: true });
+          auth.info = { initialized: true, user: res.user, adminUsername: res.user.username, modules: auth.info.modules || [] };
+          applyAuth(res.user, auth.info.modules);
+          codeInput.value = '';
+          if (res.used_recovery) {
+            toast(`已使用恢复码登录，剩余 ${res.recovery_left != null ? res.recovery_left : 0} 个恢复码，建议尽快重新生成`, 'warn');
+          } else {
+            toast('登录成功', 'ok');
+          }
+          await enterApp(true);
+        } catch (err) {
+          setLoginErr('totp-err', err.message || '验证失败');
+          if (err.data && err.data.need_login) { await refreshAuth(); showLogin(); }
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '验证并进入系统';
+        }
+      });
+      const backBtn = document.getElementById('totp-back');
+      if (backBtn) backBtn.addEventListener('click', async () => {
+        try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
+        auth.info = { initialized: true, user: null, adminUsername: auth.info.adminUsername, modules: auth.info.modules || [] };
+        applyAuth(null);
+        showLogin();
+      });
+    }
 
     const forceForm = document.getElementById('forcepw-form');
     if (forceForm) {
@@ -932,6 +1014,226 @@
     });
   }
 
+  // ------------------------------------------------------------------ 管理员登录二次验证（TOTP）
+  function openTwofa() {
+    const S = { enabled: false, recovery_left: 0, username: '', setup: null, codes: null, mode: 'view', err: '' };
+    const m = openModal({
+      title: '登录二次验证',
+      size: 'md',
+      html: loadingHtml('正在读取二次验证状态…'),
+      foot:
+        `<button class="btn" type="button" data-close>关闭</button>` +
+        `<button class="btn soft" type="button" data-act="refresh">${ico('refresh')}刷新状态</button>`,
+    });
+
+    function errHtml() {
+      return `<div class="login-err${S.err ? ' show' : ''}" id="twofa-err">${esc(S.err || '')}</div>`;
+    }
+
+    function codesHtml() {
+      const codes = S.codes || [];
+      if (!codes.length) return '';
+      return (
+        `<div class="twofa-codes">` +
+        `<div class="twofa-codes-title">${ico('alert')}一次性恢复码（仅本次显示，请立即抄写或拍照保存）</div>` +
+        `<div class="twofa-codes-grid">${codes.map((c) => `<span class="mono">${esc(c)}</span>`).join('')}</div>` +
+        `<div class="small muted">每个恢复码只能使用一次：手机丢失或无法获取动态码时，在登录第二步输入一枚恢复码即可登录。重新生成后旧恢复码全部失效。</div>` +
+        `<div style="margin-top:8px"><button class="btn soft sm" type="button" data-act="copy-codes">${ico('file')}复制全部恢复码</button></div>` +
+        `</div>`
+      );
+    }
+
+    function codePromptHtml(kind) {
+      const isDisable = kind === 'disable';
+      return (
+        `<div class="notice ${isDisable ? 'danger' : 'info'}">${ico('shield')}<div>${isDisable
+          ? '关闭后管理员登录将不再需要动态验证码，安全性会降低。请输入手机验证器当前显示的 6 位动态码（或一枚恢复码）以确认关闭。'
+          : '重新生成后，之前保存的恢复码将全部失效。请输入手机验证器当前显示的 6 位动态码以确认操作。'}</div></div>` +
+        `<div class="field"><label class="req">${isDisable ? '动态验证码 / 恢复码' : '6 位动态验证码'}</label>` +
+        `<input class="input" id="twofa-code" inputmode="numeric" maxlength="24" placeholder="${isDisable ? '6 位动态码或恢复码 XXXX-XXXX' : '6 位数字'}" autocomplete="one-time-code"></div>` +
+        errHtml() +
+        `<div class="twofa-actions">` +
+        `<button class="btn ${isDisable ? 'danger-solid' : 'primary'}" type="button" data-act="${isDisable ? 'do-disable' : 'do-recover'}">${isDisable ? '确认关闭二次验证' : '确认重新生成'}</button>` +
+        `<button class="btn" type="button" data-act="cancel">取消</button>` +
+        `</div>`
+      );
+    }
+
+    function bindHtml() {
+      const s = S.setup || {};
+      const qr = s.qr_svg
+        ? `<div class="twofa-qr">${s.qr_svg}</div>`
+        : `<div class="twofa-qr twofa-qr-empty">${ico('qr')}<div class="small muted">当前环境未安装二维码组件，请手动输入下方密钥</div></div>`;
+      return (
+        `<div class="twofa-bind">` +
+        qr +
+        `<div class="twofa-bind-main">` +
+        `<ol class="twofa-steps">` +
+        `<li>在手机安装任意 TOTP 验证器 App（如 Google Authenticator、Microsoft Authenticator、微信小程序「腾讯身份验证器」或手机自带验证器）。</li>` +
+        `<li>用验证器扫描左侧二维码；无法扫码时手动添加，输入下方密钥并选择「基于时间」。</li>` +
+        `<li>输入验证器当前显示的 6 位动态码，点击「验证并开启」。</li>` +
+        `</ol>` +
+        `<div class="twofa-secret"><span>密钥</span><code class="mono" id="twofa-secret">${esc(s.secret || '')}</code></div>` +
+        `<div class="small muted">账号：${esc(s.account || '')} · 发行方：${esc(s.issuer || '')} · 6 位数字 / 30 秒</div>` +
+        `<div class="field" style="margin-top:10px"><label class="req">手机验证器中的 6 位动态码</label>` +
+        `<input class="input" id="twofa-code" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="one-time-code"></div>` +
+        errHtml() +
+        `<div class="twofa-actions">` +
+        `<button class="btn primary" type="button" data-act="enable">${ico('check')}验证并开启</button>` +
+        `<button class="btn" type="button" data-act="cancel">取消</button>` +
+        `</div>` +
+        `</div></div>`
+      );
+    }
+
+    function viewHtml() {
+      if (S.mode === 'bind') return bindHtml();
+      if (S.mode === 'disable') return codePromptHtml('disable');
+      if (S.mode === 'recover') return codePromptHtml('recover');
+      if (!S.enabled) {
+        return (
+          `<div class="notice info">${ico('shield')}<div>登录二次验证采用标准 TOTP 动态口令（6 位数字，每 30 秒更新）。开启后，管理员用密码登录后还需输入手机验证器中的动态码才能进入系统，可显著提升管理员账号安全性；普通用户登录流程不变。</div></div>` +
+          codesHtml() +
+          `<div class="twofa-status"><span class="badge neutral">当前状态：未开启</span><span class="muted">账号：${esc(S.username || '')}</span></div>` +
+          errHtml() +
+          `<div class="twofa-actions"><button class="btn primary" type="button" data-act="setup">${ico('qr')}开始绑定手机验证器</button></div>`
+        );
+      }
+      return (
+        `<div class="notice ok">${ico('shield')}<div><b>已开启登录二次验证</b>：管理员登录时需在密码之后输入 6 位动态验证码。剩余一次性恢复码 <b>${S.recovery_left}</b> 个。</div></div>` +
+        codesHtml() +
+        `<ul class="help-list">` +
+        `<li><b>更换手机或重装验证器：</b>先点击「关闭二次验证」，再重新开始绑定。</li>` +
+        `<li><b>手机丢失且恢复码已用完：</b>在服务器执行 <code>python app.py --reset-password</code> 清空登录账号后重新初始化管理员账号与密码（业务数据不受影响），二次验证同时关闭。</li>` +
+        `</ul>` +
+        errHtml() +
+        `<div class="twofa-actions">` +
+        `<button class="btn soft" type="button" data-act="recover">${ico('refresh')}重新生成恢复码</button>` +
+        `<button class="btn danger" type="button" data-act="disable">${ico('lock')}关闭二次验证</button>` +
+        `</div>`
+      );
+    }
+
+    function render() {
+      m.setBody(viewHtml());
+      const ci = m.el.querySelector('#twofa-code');
+      if (ci) setTimeout(() => ci.focus(), 40);
+    }
+
+    function setErr(msg) {
+      S.err = msg || '';
+      const el = m.el.querySelector('#twofa-err');
+      if (el) {
+        el.textContent = S.err;
+        el.classList.toggle('show', !!S.err);
+      }
+    }
+
+    async function load() {
+      try {
+        const r = await api('/api/auth/totp/status');
+        S.enabled = !!r.enabled;
+        S.recovery_left = r.recovery_left || 0;
+        S.username = r.username || '';
+        S.mode = 'view';
+        S.err = '';
+        render();
+      } catch (e) {
+        m.setBody(`<div class="notice danger">${ico('alert')}<div>${esc(e.message || '读取二次验证状态失败')}</div></div>`);
+      }
+    }
+
+    m.el.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const act = btn.dataset.act;
+      if (act === 'refresh') { load(); return; }
+      if (act === 'cancel') { S.mode = 'view'; S.err = ''; render(); return; }
+      if (act === 'copy-codes') {
+        const txt = (S.codes || []).join('\n');
+        try {
+          await navigator.clipboard.writeText(txt);
+          toast('恢复码已复制到剪贴板', 'ok');
+        } catch (err) {
+          toast('复制失败，请手动抄写恢复码', 'warn');
+        }
+        return;
+      }
+      if (act === 'setup') {
+        setErr('');
+        btn.disabled = true;
+        try {
+          S.setup = await api('/api/auth/totp/setup', { method: 'POST', body: {} });
+          S.mode = 'bind';
+          S.err = '';
+          render();
+        } catch (err) {
+          setErr(err.message || '获取二维码失败');
+          btn.disabled = false;
+        }
+        return;
+      }
+      if (act === 'enable') {
+        const code = ((m.el.querySelector('#twofa-code') || {}).value || '').trim();
+        if (!code) { setErr('请输入手机验证器中的 6 位动态验证码'); return; }
+        btn.disabled = true;
+        try {
+          const r = await api('/api/auth/totp/enable', { method: 'POST', body: { code } });
+          S.enabled = true;
+          S.codes = r.recovery_codes || [];
+          S.recovery_left = S.codes.length;
+          S.setup = null;
+          S.mode = 'view';
+          S.err = '';
+          render();
+          toast('已开启登录二次验证，请立即保存恢复码', 'ok');
+        } catch (err) {
+          setErr(err.message || '验证码不正确');
+          btn.disabled = false;
+        }
+        return;
+      }
+      if (act === 'recover' || act === 'disable') {
+        S.mode = act;
+        S.err = '';
+        render();
+        return;
+      }
+      if (act === 'do-recover' || act === 'do-disable') {
+        const code = ((m.el.querySelector('#twofa-code') || {}).value || '').trim();
+        if (!code) { setErr('请输入动态验证码'); return; }
+        btn.disabled = true;
+        try {
+          if (act === 'do-recover') {
+            const r = await api('/api/auth/totp/recovery-codes', { method: 'POST', body: { code } });
+            S.codes = r.recovery_codes || [];
+            S.recovery_left = S.codes.length;
+            S.mode = 'view';
+            S.err = '';
+            render();
+            toast('已重新生成恢复码，旧恢复码已全部失效', 'ok');
+          } else {
+            await api('/api/auth/totp/disable', { method: 'POST', body: { code } });
+            S.enabled = false;
+            S.codes = null;
+            S.recovery_left = 0;
+            S.mode = 'view';
+            S.err = '';
+            if (auth.info.user) auth.info.user.totp_enabled = false;
+            render();
+            toast('已关闭登录二次验证', 'ok');
+          }
+        } catch (err) {
+          setErr(err.message || '操作失败');
+          btn.disabled = false;
+        }
+        return;
+      }
+    });
+
+    load();
+  }
+
   function bindAppChrome() {
     App.renderIcons(document.getElementById('app'));
     const sel = document.getElementById('company-select');
@@ -949,6 +1251,8 @@
     const btnUsers = pop.querySelector('#btn-users');
     if (btnUsers) btnUsers.addEventListener('click', () => { pop.hidden = true; location.hash = '#/users'; });
     pop.querySelector('#btn-backup').addEventListener('click', () => { pop.hidden = true; openBackup(); });
+    const btn2fa = pop.querySelector('#btn-2fa');
+    if (btn2fa) btn2fa.addEventListener('click', () => { pop.hidden = true; openTwofa(); });
     pop.querySelector('#btn-change-pw').addEventListener('click', () => { pop.hidden = true; openChangePassword(); });
     pop.querySelector('#btn-logout').addEventListener('click', () => {
       pop.hidden = true;
@@ -967,6 +1271,29 @@
     });
 
     window.addEventListener('hashchange', onHashChange);
+
+    // 手机端侧栏抽屉（v1.3.9）：汉堡按钮打开，遮罩 / 关闭按钮 / 点击菜单项 / Esc 收起
+    const sidebarMask = document.getElementById('sidebar-mask');
+    const openSidebar = () => {
+      if (!App.isMobile()) return;
+      document.body.classList.add('sidebar-open');
+      if (sidebarMask) sidebarMask.hidden = false;
+    };
+    const closeSidebar = () => {
+      document.body.classList.remove('sidebar-open');
+      if (sidebarMask) sidebarMask.hidden = true;
+    };
+    App.closeSidebar = closeSidebar;
+    const menuBtn = document.getElementById('btn-menu');
+    if (menuBtn) menuBtn.addEventListener('click', openSidebar);
+    const closeBtn = document.getElementById('btn-sidebar-close');
+    if (closeBtn) closeBtn.addEventListener('click', closeSidebar);
+    if (sidebarMask) sidebarMask.addEventListener('click', closeSidebar);
+    const sidebarEl = document.getElementById('sidebar');
+    if (sidebarEl) sidebarEl.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('.nav-item')) closeSidebar();
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSidebar(); });
   }
 
   async function enterApp(fresh) {
@@ -1008,9 +1335,24 @@
   // ------------------------------------------------------------------ 启动
   async function boot() {
     App.renderIcons(document);
+    App.refreshMobile();
     bindAuthForms();
+    window.addEventListener('resize', () => {
+      const was = App.isMobile();
+      const now = App.refreshMobile();
+      if (was !== now) {
+        if (!now && typeof App.closeSidebar === 'function') App.closeSidebar();
+        if (App.state.loaded && currentPage === 'home') renderPage('home');
+      }
+    });
+    window.addEventListener('orientationchange', () => setTimeout(() => {
+      const was = App.isMobile();
+      const now = App.refreshMobile();
+      if (was !== now && App.state.loaded && currentPage === 'home') renderPage('home');
+    }, 220));
     const st = await refreshAuth();
     if (st.user && !st.user.must_change_password) await enterApp(false);
+    else if (st.twofa_pending) showTotpForm(st.adminUsername);
     else showLogin();
   }
 

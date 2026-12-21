@@ -53,6 +53,27 @@
   App.canDelete = function (perm) { return App.permLevel(perm) === 'all'; };
   App.isAdmin = function () { return !!App.state.isAdmin; };
 
+  // ------------------------------------------------------------------ 手机端检测（v1.3.9）
+  // 以窄屏 / 触摸为主，UA 兜底；结果写入 body.mobile，CSS 与首页据此切换手机端布局
+  function detectMobile() {
+    const w = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0;
+    const ua = navigator.userAgent || '';
+    const uaMobile = /Android|iPhone|iPod|iPad|Windows Phone|HarmonyOS|Mobile|MicroMessenger/i.test(ua);
+    const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    const touch = ('ontouchstart' in window) || (navigator.maxTouchPoints || 0) > 0;
+    if (w <= 768) return true;
+    if (uaMobile && (coarse || touch) && w <= 1024) return true;
+    return false;
+  }
+  App.isMobile = function () {
+    return !!(document.body && document.body.classList.contains('mobile'));
+  };
+  App.refreshMobile = function () {
+    const on = detectMobile();
+    if (document.body) document.body.classList.toggle('mobile', on);
+    return on;
+  };
+
   // ------------------------------------------------------------------ 图标
   const ICONS = {
     home: '<path d="M4 11.2 12 4.2l8 7"/><path d="M6.3 9.8v9.7h11.4V9.8"/><path d="M9.8 19.5v-5.3h4.4v5.3"/>',
@@ -92,6 +113,8 @@
     stamp: '<path d="M5 4.5h14v15H5z"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/><path d="M16.2 15.2l1.4 1.4 2.2-2.4"/>',
     send: '<path d="M4 11.5 20 5l-6.5 15-2.6-6.4z"/><path d="M10.9 13.6 20 5"/>',
     inbox: '<path d="M4 13.5 6.2 5.5h11.6L20 13.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M4 13.5h4.5l1.2 2.2h4.6l1.2-2.2H20"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    qr: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2.5v2.5H14zM18 18h2M18 14h2v2M14 19v1.5M17.5 20.5H20"/>',
   };
   function ico(name, size) {
     const body = ICONS[name] || ICONS.info;

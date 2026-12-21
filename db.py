@@ -224,6 +224,11 @@ CREATE TABLE IF NOT EXISTS users (
     title TEXT NOT NULL DEFAULT '',
     -- v1.3.8：管理员创建 / 重置的密码为初始密码，普通用户须重新设置登录密码（1=需修改）
     must_change_password INTEGER NOT NULL DEFAULT 0,
+    -- v1.3.9：管理员登录二次验证（TOTP）：已启用密钥 / 待验证绑定密钥 / 开关 / 恢复码哈希（JSON）
+    totp_secret TEXT NOT NULL DEFAULT '',
+    totp_pending_secret TEXT NOT NULL DEFAULT '',
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    totp_recovery TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -854,6 +859,19 @@ def migrate_purchase_receipt_v138(conn: sqlite3.Connection):
         conn.execute("ALTER TABLE approvals ADD COLUMN receipt_date TEXT NOT NULL DEFAULT ''")
 
 
+def migrate_totp_v139(conn: sqlite3.Connection):
+    """v1.3.9：管理员登录二次验证（TOTP）：users 增加密钥 / 待绑定密钥 / 开关 / 恢复码列（旧库自动补列）。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "totp_secret" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''")
+    if "totp_pending_secret" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_pending_secret TEXT NOT NULL DEFAULT ''")
+    if "totp_enabled" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0")
+    if "totp_recovery" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_recovery TEXT NOT NULL DEFAULT ''")
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
@@ -863,6 +881,7 @@ def init_schema(conn: sqlite3.Connection):
     migrate_permission_levels_v137(conn)
     migrate_user_password_v138(conn)
     migrate_purchase_receipt_v138(conn)
+    migrate_totp_v139(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

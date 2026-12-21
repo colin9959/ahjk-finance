@@ -1,8 +1,15 @@
 # -*- coding: utf-8 -*-
 """登录认证与用户权限：首次进入可自定义管理员账号与密码；管理员可新增普通用户并分配可访问模块。"""
 from datetime import timedelta
+import base64
+import hashlib
+import hmac
+import json
 import re
 import secrets
+import struct
+import time
+from urllib.parse import quote
 
 from flask import Blueprint, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -21,21 +28,22 @@ SESSION_DAYS = 30
 # 可分配权限的模块（顺序即前端展示顺序）
 # public=True：所有登录用户默认开通（审批模块：所有人可发起申请，不随用户权限勾选变化）
 PERMISSION_MODULES = [
-    {"key": "ledger", "name": "流水表", "dept": "finance"},
-    {"key": "reimburse", "name": "报销登记", "dept": "finance"},
     {"key": "projects", "name": "项目编码库", "dept": "finance"},
+    {"key": "approval_payment", "name": "付款申请", "dept": "finance", "public": True},
+    {"key": "reimburse", "name": "报销登记", "dept": "finance"},
+    {"key": "approval_invoice", "name": "开票申请", "dept": "finance", "public": True},
     {"key": "invoices", "name": "发票查询统计", "dept": "finance"},
     {"key": "parties", "name": "供应商库", "dept": "finance"},
     {"key": "collections", "name": "项目回款统计", "dept": "finance"},
-    {"key": "guarantee", "name": "保证金查询", "dept": "finance"},
-    {"key": "summary", "name": "汇总查询统计", "dept": "finance"},
-    {"key": "approval_payment", "name": "付款申请", "dept": "finance", "public": True},
-    {"key": "approval_invoice", "name": "开票申请", "dept": "finance", "public": True},
     {"key": "approval_deposit", "name": "保证金申请", "dept": "finance", "public": True},
+    {"key": "guarantee", "name": "保证金查询", "dept": "finance"},
+    {"key": "ledger", "name": "流水表", "dept": "finance"},
+    {"key": "summary", "name": "汇总查询统计", "dept": "finance"},
+    # v1.3.9：采购申请归属工程部（dept 键沿用 purchase 以兼容既有权限与接口），排在财务部之后（12）
+    {"key": "approval_purchase", "name": "采购申请", "dept": "purchase", "public": True},
     {"key": "biz_settlement", "name": "合作项目结算", "dept": "business"},
     {"key": "warehouse", "name": "仓管台账", "dept": "general"},
     {"key": "certificates", "name": "证书统计", "dept": "general"},
-    {"key": "approval_purchase", "name": "采购申请", "dept": "purchase", "public": True},
 ]
 MODULE_KEYS = [m["key"] for m in PERMISSION_MODULES]
 MODULE_NAMES = {m["key"]: m["name"] for m in PERMISSION_MODULES}
@@ -64,9 +72,19 @@ PUBLIC_API = {
     "/api/auth/status",
     "/api/auth/setup",
     "/api/auth/login",
+    "/api/auth/login-2fa",
     "/api/auth/logout",
     "/api/auth/forgot-password",
 }
+
+# ---- 管理员登录二次验证（v1.3.9）：标准 TOTP（HMAC-SHA1 / 6 位 / 30 秒）
+# 兼容 Google Authenticator、Microsoft Authenticator、手机厂商自带验证器等
+TOTP_ISSUER = "安徽交科OA"
+TOTP_PERIOD = 30
+TOTP_DIGITS = 6
+TOTP_WINDOW = 1          # 允许前后各 1 个时间步（±30 秒）时钟误差
+TOTP_PENDING_TTL = 600   # 二次验证待完成会话有效期（秒）
+RECOVERY_CODE_COUNT = 8
 
 
 def _norm_level(v):
@@ -156,6 +174,132 @@ def _must_change_password(row):
         return False
 
 
+def _row_get(row, key, default=""):
+    keys = row.keys() if hasattr(row, "keys") else []
+    if key not in keys:
+        return default
+    try:
+        v = row[key]
+    except Exception:
+        return default
+    return default if v is None else v
+
+
+# ------------------------------------------------------------------ TOTP 二次验证
+def _totp_enabled(row):
+    """该账号是否已开启登录二次验证（仅管理员账号可开启）。"""
+    if not row or _row_get(row, "role") != "admin":
+        return False
+    try:
+        return bool(int(_row_get(row, "totp_enabled", 0) or 0)) and bool(_row_get(row, "totp_secret", ""))
+    except Exception:
+        return False
+
+
+def _b32_secret(nbytes=20):
+    return base64.b32encode(secrets.token_bytes(nbytes)).decode("ascii").rstrip("=")
+
+
+def _b32_decode(secret):
+    s = re.sub(r"[^A-Z2-7]", "", str(secret or "").upper())
+    if not s:
+        raise ValueError("二次验证密钥无效")
+    s += "=" * ((8 - len(s) % 8) % 8)
+    return base64.b32decode(s, casefold=True)
+
+
+def _totp_code(secret, counter):
+    key = _b32_decode(secret)
+    digest = hmac.new(key, struct.pack(">Q", int(counter)), hashlib.sha1).digest()
+    off = digest[-1] & 0x0F
+    code = (struct.unpack(">I", digest[off:off + 4])[0] & 0x7FFFFFFF) % (10 ** TOTP_DIGITS)
+    return str(code).zfill(TOTP_DIGITS)
+
+
+def _totp_at(secret, ts=None, step=0):
+    if ts is None:
+        ts = time.time()
+    return _totp_code(secret, int(ts // TOTP_PERIOD) + step)
+
+
+def _norm_code(code):
+    return re.sub(r"\s+", "", str(code or "")).strip().upper()
+
+
+def _verify_totp(secret, code):
+    """校验 6 位动态验证码（允许 ±TOTP_WINDOW 个时间步误差）。"""
+    code = _norm_code(code)
+    if not secret or not re.fullmatch(r"\d{%d}" % TOTP_DIGITS, code):
+        return False
+    for step in range(-TOTP_WINDOW, TOTP_WINDOW + 1):
+        try:
+            want = _totp_at(secret, step=step)
+        except Exception:
+            return False
+        if hmac.compare_digest(want, code):
+            return True
+    return False
+
+
+def _recovery_hashes(row):
+    raw = _row_get(row, "totp_recovery", "")
+    if not raw:
+        return []
+    try:
+        arr = json.loads(raw)
+        return [str(x) for x in arr] if isinstance(arr, list) else []
+    except Exception:
+        return []
+
+
+def _gen_recovery_codes(n=RECOVERY_CODE_COUNT):
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    codes = []
+    while len(codes) < n:
+        s = "".join(secrets.choice(alphabet) for _ in range(8))
+        c = s[:4] + "-" + s[4:]
+        if c not in codes:
+            codes.append(c)
+    return codes
+
+
+def _recovery_hash(code):
+    norm = re.sub(r"[^A-Z0-9]", "", str(code or "").upper())
+    return hashlib.sha256(("ahjk-2fa:" + norm).encode("utf-8")).hexdigest()
+
+
+def _consume_recovery(conn, row, code, ts=None):
+    """校验并消费一枚一次性恢复码；成功返回 True 并写回数据库。"""
+    h = _recovery_hash(code)
+    arr = _recovery_hashes(row)
+    if h not in arr:
+        return False
+    arr = [x for x in arr if x != h]
+    conn.execute(
+        "UPDATE users SET totp_recovery=?, updated_at=? WHERE id=?",
+        (json.dumps(arr), ts or now_str(), row["id"]),
+    )
+    return True
+
+
+def _qr_svg(text):
+    """生成二维码内联 SVG（依赖 segno）；未安装时返回空串，前端改用手动输入密钥。"""
+    try:
+        import segno
+        qr = segno.make(text, error="m")
+        return qr.svg_inline(scale=4, border=2, dark="#111827", light="#ffffff")
+    except Exception:
+        return ""
+
+
+def _otpauth_uri(username, secret):
+    label = quote(f"{TOTP_ISSUER}:{username or ''}", safe="")
+    return (
+        f"otpauth://totp/{label}?secret={secret}&issuer={quote(TOTP_ISSUER, safe='')}"
+        f"&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_PERIOD}"
+    )
+
+
 def _user_public(conn, row):
     if not row:
         return None
@@ -169,6 +313,7 @@ def _user_public(conn, row):
         "permissions": _user_permissions(conn, row),
         "permission_levels": _user_permission_levels(conn, row),
         "must_change_password": _must_change_password(row),
+        "totp_enabled": _totp_enabled(row),
     }
 
 
@@ -421,6 +566,7 @@ def auth_status():
         admin = conn.execute("SELECT username FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
         admin_username = admin["username"] if admin else ADMIN_USERNAME
         user = _user_public(conn, row)
+        totp_enabled = _totp_enabled(row)
     return jsonify(
         ok=True,
         brand=BRAND_NAME,
@@ -428,6 +574,8 @@ def auth_status():
         initialized=initialized,
         authenticated=bool(row),
         user=user,
+        totp_enabled=totp_enabled,
+        twofa_pending=bool(session.get("pending_2fa_uid")),
         modules=PERMISSION_MODULES,
         departments=DEPARTMENTS,
         perm_levels=PERM_LEVELS,
@@ -472,11 +620,55 @@ def auth_login():
         row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
         if not row or not check_password_hash(row["password_hash"], password):
             return jsonify(ok=False, error="用户名或密码错误"), 401
+        if _totp_enabled(row):
+            # 管理员已开启登录二次验证：密码校验通过后先进入“待验证”状态，不建立正式会话
+            session.clear()
+            session["pending_2fa_uid"] = row["id"]
+            session["pending_2fa_at"] = int(time.time())
+            session.permanent = True
+            return jsonify(ok=True, need_2fa=True, username=row["username"])
         user = _user_public(conn, row)
     session.clear()
     session["uid"] = row["id"]
     session.permanent = True
     return jsonify(ok=True, user=user, need_set_password=bool(user.get("must_change_password")))
+
+
+@bp.post("/api/auth/login-2fa")
+def auth_login_2fa():
+    """管理员登录第二步：校验 6 位 TOTP 动态码（或一次性恢复码），通过后才建立正式会话。"""
+    data = request.get_json(silent=True) or {}
+    code = _norm_code(data.get("code"))
+    if not code:
+        raise ValueError("请输入 6 位动态验证码或恢复码")
+    uid = session.get("pending_2fa_uid")
+    if not uid:
+        return jsonify(ok=False, error="登录验证已失效，请重新输入用户名和密码", need_login=True), 401
+    if time.time() - int(session.get("pending_2fa_at") or 0) > TOTP_PENDING_TTL:
+        session.clear()
+        return jsonify(ok=False, error="二次验证超时，请重新输入用户名和密码", need_login=True), 401
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        if not row or not _totp_enabled(row):
+            session.clear()
+            return jsonify(ok=False, error="账号状态已变更，请重新登录", need_login=True), 401
+        ok = _verify_totp(_row_get(row, "totp_secret", ""), code)
+        used_recovery = False
+        if not ok:
+            used_recovery = _consume_recovery(conn, row, code)
+            ok = used_recovery
+        if not ok:
+            return jsonify(ok=False, error="验证码不正确或已过期，请核对手机验证器后重新输入", need_2fa=True), 401
+        user = _user_public(conn, row)
+        recovery_left = max(0, len(_recovery_hashes(row)) - 1) if used_recovery else None
+    session.clear()
+    session["uid"] = row["id"]
+    session.permanent = True
+    payload = dict(ok=True, user=user, need_set_password=bool(user.get("must_change_password")))
+    if used_recovery:
+        payload["used_recovery"] = True
+        payload["recovery_left"] = recovery_left if recovery_left is not None else 0
+    return jsonify(**payload)
 
 
 @bp.post("/api/auth/logout")
@@ -512,6 +704,135 @@ def auth_change_password():
             (ts, row["username"] or "", row["id"]),
         )
     return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------------------
+# 管理员登录二次验证（TOTP）管理接口（仅管理员）
+# ---------------------------------------------------------------------------
+
+def _totp_admin_denied(conn):
+    me = current_user_row(conn)
+    if not me or me["role"] != "admin":
+        return None, (jsonify(ok=False, error="该功能仅管理员可使用", need_permission=True), 403)
+    return me, None
+
+
+@bp.get("/api/auth/totp/status")
+def auth_totp_status():
+    with db_session() as conn:
+        me, denied = _totp_admin_denied(conn)
+        if denied:
+            return denied
+        enabled = _totp_enabled(me)
+        pending = bool(_row_get(me, "totp_pending_secret", "")) and not enabled
+        left = len(_recovery_hashes(me)) if enabled else 0
+        username = me["username"]
+    return jsonify(
+        ok=True, enabled=enabled, pending=pending, recovery_left=left, username=username,
+        issuer=TOTP_ISSUER, digits=TOTP_DIGITS, period=TOTP_PERIOD,
+    )
+
+
+@bp.post("/api/auth/totp/setup")
+def auth_totp_setup():
+    """开启二次验证第一步：生成待绑定密钥与二维码（尚未生效，需输入动态码完成绑定）。"""
+    with db_session() as conn:
+        me, denied = _totp_admin_denied(conn)
+        if denied:
+            return denied
+        if _totp_enabled(me):
+            raise ValueError("登录二次验证已开启；如需更换绑定，请先关闭后再重新绑定")
+        secret = _b32_secret()
+        conn.execute(
+            "UPDATE users SET totp_pending_secret=?, updated_at=? WHERE id=?",
+            (secret, now_str(), me["id"]),
+        )
+        uri = _otpauth_uri(me["username"], secret)
+        qr_svg = _qr_svg(uri)
+        username = me["username"]
+    return jsonify(
+        ok=True, secret=secret, uri=uri, qr_svg=qr_svg,
+        issuer=TOTP_ISSUER, account=username, digits=TOTP_DIGITS, period=TOTP_PERIOD,
+    )
+
+
+@bp.post("/api/auth/totp/enable")
+def auth_totp_enable():
+    """开启二次验证第二步：校验动态码后正式启用，并生成一次性恢复码（仅本次返回明文）。"""
+    data = request.get_json(silent=True) or {}
+    code = _norm_code(data.get("code"))
+    if not code:
+        raise ValueError("请输入手机验证器中的 6 位动态验证码")
+    with db_session() as conn:
+        me, denied = _totp_admin_denied(conn)
+        if denied:
+            return denied
+        if _totp_enabled(me):
+            raise ValueError("登录二次验证已开启，无需重复绑定")
+        pending = _row_get(me, "totp_pending_secret", "")
+        if not pending:
+            raise ValueError("绑定二维码已失效，请重新获取二维码后再试")
+        if not _verify_totp(pending, code):
+            return jsonify(ok=False, error="验证码不正确或已过期，请核对手机验证器时间后重新输入", need_code=True), 400
+        codes = _gen_recovery_codes()
+        hashes = [_recovery_hash(c) for c in codes]
+        conn.execute(
+            "UPDATE users SET totp_secret=?, totp_pending_secret='', totp_enabled=1, totp_recovery=?, updated_at=? WHERE id=?",
+            (pending, json.dumps(hashes), now_str(), me["id"]),
+        )
+    return jsonify(ok=True, enabled=True, recovery_codes=codes)
+
+
+@bp.post("/api/auth/totp/disable")
+def auth_totp_disable():
+    """关闭二次验证：需校验当前动态码或一枚恢复码。"""
+    data = request.get_json(silent=True) or {}
+    code = _norm_code(data.get("code"))
+    if not code:
+        raise ValueError("请输入当前动态验证码或一枚恢复码")
+    with db_session() as conn:
+        me, denied = _totp_admin_denied(conn)
+        if denied:
+            return denied
+        if not _totp_enabled(me):
+            conn.execute(
+                "UPDATE users SET totp_secret='', totp_pending_secret='', totp_enabled=0, totp_recovery='', updated_at=? WHERE id=?",
+                (now_str(), me["id"]),
+            )
+            return jsonify(ok=True, enabled=False)
+        ok = _verify_totp(_row_get(me, "totp_secret", ""), code)
+        if not ok:
+            ok = _consume_recovery(conn, me, code)
+        if not ok:
+            return jsonify(ok=False, error="动态验证码或恢复码不正确，无法关闭二次验证", need_code=True), 400
+        conn.execute(
+            "UPDATE users SET totp_secret='', totp_pending_secret='', totp_enabled=0, totp_recovery='', updated_at=? WHERE id=?",
+            (now_str(), me["id"]),
+        )
+    return jsonify(ok=True, enabled=False)
+
+
+@bp.post("/api/auth/totp/recovery-codes")
+def auth_totp_recovery_codes():
+    """重新生成一次性恢复码（旧恢复码全部失效）；需校验当前动态码。"""
+    data = request.get_json(silent=True) or {}
+    code = _norm_code(data.get("code"))
+    if not code:
+        raise ValueError("请输入手机验证器中的 6 位动态验证码")
+    with db_session() as conn:
+        me, denied = _totp_admin_denied(conn)
+        if denied:
+            return denied
+        if not _totp_enabled(me):
+            raise ValueError("尚未开启登录二次验证，无需生成恢复码")
+        if not _verify_totp(_row_get(me, "totp_secret", ""), code):
+            return jsonify(ok=False, error="验证码不正确或已过期，请重新输入", need_code=True), 400
+        codes = _gen_recovery_codes()
+        conn.execute(
+            "UPDATE users SET totp_recovery=?, updated_at=? WHERE id=?",
+            (json.dumps([_recovery_hash(c) for c in codes]), now_str(), me["id"]),
+        )
+    return jsonify(ok=True, recovery_codes=codes)
 
 
 @bp.post("/api/auth/forgot-password")
