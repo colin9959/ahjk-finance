@@ -900,7 +900,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">07</span>保证金查询</div>` +
-      `<div class="page-desc">自动从流水表筛选<b>类型为“往来”、明细中包含“保证金”的支出流水</b>生成保证金统计表；交易方名称相同且金额相同的收入流水自动归为退回记录。每笔保证金可维护<b>项目名称</b>和<b>退回记录</b>（支持从流水表中查询勾选确认），下方自动列出未退回保证金明细（序号、项目名称、交易方名称、保证金金额、待退回金额）。</div></div>` +
+      `<div class="page-desc">自动从流水表筛选<b>类型为“往来”、明细中包含“保证金”的支出流水</b>生成保证金统计表；交易方名称相同且金额相同的收入流水自动归为退回记录。每笔保证金可维护<b>项目名称</b>和<b>退回记录</b>（支持从流水表中查询勾选确认）。上方自动列出未退回保证金明细（序号、项目名称、交易方名称、保证金金额、待退回金额），下方为保证金统计表。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button></div>` +
       `</div>` +
       `<div class="toolbar" id="dp-filters">` +
@@ -949,15 +949,16 @@
       `<div class="stat-card expense"><div class="label">待退回金额</div><div class="value"><small>¥</small>${fmtNum(s.pending_amount)}</div><div class="sub">未退回保证金 ${pending.length} 笔</div></div>` +
       `</div>`;
 
-    // 保证金统计表（全部）
-    html +=
+    // 保证金统计表（全部，放在下方）
+    let statsHtml = '';
+    statsHtml +=
       `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>保证金统计表</div>` +
       `<div class="card-sub">来源：流水表中类型为“往来”、明细包含“保证金”的支出流水；交易方名称相同且金额相同的收入流水自动归为退回记录，可点击“维护退回记录”查询流水勾选确认，项目名称可直接在表格中修改</div></div>` +
       `<span class="badge outline">${rows.length} 笔 · ¥${fmtNum(s.amount)}</span></div><div class="card-body flush">`;
     if (!rows.length) {
-      html += emptyHtml('暂无保证金记录', '流水表中没有找到类型为“往来”且明细包含“保证金”的支出流水；请确认流水表中相关记录的明细包含“保证金”且类型为“往来”。', '', 'shield');
+      statsHtml += emptyHtml('暂无保证金记录', '流水表中没有找到类型为“往来”且明细包含“保证金”的支出流水；请确认流水表中相关记录的明细包含“保证金”且类型为“往来”。', '', 'shield');
     } else {
-      html +=
+      statsHtml +=
         `<div class="table-wrap"><table class="tbl"><thead><tr>` +
         `<th class="center" style="width:52px">序号</th><th>日期</th><th>交易方名称</th><th>项目名称</th>` +
         `<th class="num">保证金金额</th><th class="num">已退回金额</th><th class="num">待退回金额</th><th class="center">退回状态</th>` +
@@ -986,17 +987,18 @@
         }).join('') +
         `</tbody></table></div>` + App.pagerHtml(pgDep);
     }
-    html += `</div></div>`;
+    statsHtml += `</div></div>`;
 
-    // 未退回保证金明细
-    html +=
+    // 未退回保证金明细（放在上方）
+    let pendingHtml = '';
+    pendingHtml +=
       `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot" style="background:var(--red)"></span>未退回保证金明细</div>` +
       `<div class="card-sub">自动列出待退回金额大于 0 的保证金（待退回金额 = 保证金金额 − 已退回金额）</div></div>` +
       `<span class="badge gold">${pending.length} 笔 · 待退回 ¥${fmtNum(s.pending_amount)}</span></div><div class="card-body flush">`;
     if (!pending.length) {
-      html += emptyHtml('没有未退回的保证金', '当前筛选范围内所有保证金的待退回金额均为 0。', '', 'check');
+      pendingHtml += emptyHtml('没有未退回的保证金', '当前筛选范围内所有保证金的待退回金额均为 0。', '', 'check');
     } else {
-      html +=
+      pendingHtml +=
         `<div class="table-wrap"><table class="tbl"><thead><tr>` +
         `<th class="center" style="width:52px">序号</th><th>项目名称</th><th>交易方名称</th><th class="num">保证金金额</th><th class="num">待退回金额</th>` +
         `</tr></thead><tbody>` +
@@ -1011,7 +1013,8 @@
         ).join('') +
         `</tbody></table></div>` + App.pagerHtml(pgPend);
     }
-    html += `</div></div>`;
+    pendingHtml += `</div></div>`;
+    html += pendingHtml + statsHtml;
     host.innerHTML = html;
     App.bindPager(host, 'deposits', () => paintDepositsDyn(container));
     App.bindPager(host, 'deposits-pending', () => paintDepositsDyn(container));
@@ -1221,7 +1224,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">02</span>报销登记</div>` +
-      `<div class="page-desc">支持从日常流水表的“报销”工作表导入，也可逐笔登记。记录日期、支付对象、支付金额、项目编码、项目名称、报销内容、类型、支付方式、支付日期、备注；<b>类型</b>决定该笔报销在“汇总查询统计”中归入哪个费用小类。统计区间按支付日期归属，未填支付日期时按报销日期。可按<b>项目编码</b>筛选某个项目的全部报销费用，下方“按项目汇总报销费用”会随日期/类型条件实时汇总。</div></div>` +
+      `<div class="page-desc">支持从日常流水表的“报销”工作表导入，也可逐笔登记。记录日期、支付对象、支付金额、项目编码、项目名称、报销内容、类型、支付方式、支付日期、备注；<b>类型</b>决定该笔报销在“汇总查询统计”中归入哪个费用小类。统计区间按支付日期归属，未填支付日期时按报销日期。可按<b>项目编码</b>筛选某个项目的全部报销费用；上方为<b>报销明细</b>，下方“按项目汇总报销费用”会随日期/类型条件实时汇总。</div></div>` +
       `<div class="page-actions">` +
       (canAdd ? `<button class="btn" type="button" data-act="import">${ico('upload')}导入报销数据</button>` : '') +
       (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增报销</button>` : '') +
@@ -1292,9 +1295,10 @@
         `<button class="btn xs soft" type="button" data-clear-proj style="margin-left:8px">查看全部项目</button>`);
     }
 
-    // 按项目汇总报销费用卡片
+    // 报销明细卡片（放在上方）；按项目汇总报销费用卡片（放在下方）
     const pjList = ps.projects || [];
     const un = ps.unassigned || { count: 0, amount: 0 };
+    let summaryHtml = '';
     if (pjList.length || un.count) {
       const pjRow = (g) => {
         const active = f.project && f.project.toUpperCase() === String(g.code || '').toUpperCase();
@@ -1310,7 +1314,7 @@
           `</tr>`
         );
       };
-      html +=
+      summaryHtml +=
         `<div class="card"><div class="card-head"><div><div class="card-title">按项目汇总报销费用</div>` +
         `<div class="card-sub">按项目编码汇总当前条件下的报销支出，点击任意一行即可查看该项目的报销明细；合计 ¥${fmtNum(ps.total_amount || 0)} · 共 ${pjList.length} 个项目${un.count ? ` · 未关联项目 ${un.count} 笔 ¥${fmtNum(un.amount)}` : ''}</div></div>` +
         `<button class="btn xs ghost" type="button" data-clear-proj>${f.project ? '查看全部项目' : '全部项目'}</button></div>` +
@@ -1354,6 +1358,7 @@
         ).join('') +
         `</tbody></table></div>` + App.pagerHtml(pgRb) + `</div></div>`;
     }
+    html += summaryHtml;
     host.innerHTML = html;
     App.bindPager(host, 'rb-pj', () => paintReimburseDyn(container));
     App.bindPager(host, 'rb-reimburse', () => paintReimburseDyn(container));

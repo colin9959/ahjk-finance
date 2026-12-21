@@ -2,7 +2,7 @@
 """审批模块：财务部-付款申请 / 开票申请 / 保证金申请，采购部-采购申请。
 
 流程：所有人可发起 → 按管理员配置的审批流程逐人审批（同意后流转到下一位，任一不同意整单退回申请人）
-     → 最后一位审批人同意后审批结束 → 推送待办（财务部人员办理上传回单/发票；采购申请人上传收货单）
+     → 最后一位审批人同意后审批结束 → 推送待办（财务部人员办理上传回单/发票；采购申请人办理上传收货单（可选）-填写收货时间-点击确认收货）
      → 办理完成（已完成），支持打印 / 导出 PDF（版式参照《审批格式》模板）与列表 Excel 导出。
 
 附件存放（数据目录 / Docker 即 /data）：
@@ -66,9 +66,9 @@ KINDS = {
         "todo_text": "该笔付款需办理上传回单", "apply_stage": "",
     },
     "purchase": {
-        "label": "采购申请", "pdf_title": "材料采购", "dept": "purchase", "handle_node": "上传收货单据并确认收货",
-        "handle_stage": "delivery", "handle_done_text": "已同意",
-        "todo_text": "该笔采购需办理上传收货单", "apply_stage": "apply",
+        "label": "采购申请", "pdf_title": "材料采购", "dept": "purchase", "handle_node": "确认收货",
+        "handle_stage": "delivery", "handle_done_text": "已确认收货",
+        "todo_text": "该笔采购需办理上传收货单（可选）-填写收货时间-点击确认收货", "apply_stage": "apply",
     },
 }
 KIND_KEYS = ["payment", "invoice", "deposit", "purchase"]
@@ -374,6 +374,7 @@ def _serialize(conn, row, user, detail=False) -> dict:
         "current_approver": _current_approver(conn, row, steps),
         "handler_name": row["handler_name"] or "",
         "handled_at": row["handled_at"] or "",
+        "receipt_date": (row["receipt_date"] if "receipt_date" in row.keys() else "") or "",
         "created_at": row["created_at"] or "",
         "updated_at": row["updated_at"] or "",
         "finished_at": row["finished_at"] or "",
@@ -422,14 +423,21 @@ def _handle_info(row, files) -> dict:
     stage = meta["handle_stage"]
     status = row["status"]
     done = status == "done"
+    if done:
+        status_label = meta["handle_done_text"]
+    elif status == "processing":
+        status_label = "待确认收货" if kind == "purchase" else "办理中"
+    else:
+        status_label = "待审批"
     return {
         "node_name": meta["handle_node"],
         "stage": stage,
         "done": done,
         "status": "done" if done else ("processing" if status == "processing" else "pending"),
-        "status_label": "已办理" if done else ("办理中" if status == "processing" else "待审批"),
+        "status_label": status_label,
         "handler_name": row["handler_name"] or "",
         "handled_at": row["handled_at"] or "",
+        "receipt_date": (row["receipt_date"] if "receipt_date" in row.keys() else "") or "",
         "files": files.get(stage, []),
         "done_text": meta["handle_done_text"],
     }
@@ -465,7 +473,14 @@ def _flow_lines(row, steps, files, include_files=True) -> list:
         if hfiles:
             lines.append("(" + ";".join(f["name"] for f in hfiles) + ")")
         if status == "done":
-            lines.append(f"【{meta['handle_node']}】 {row['handler_name'] or ''} {meta['handle_done_text']} {row['handled_at'] or ''}".strip())
+            line = f"【{meta['handle_node']}】 {row['handler_name'] or ''} {meta['handle_done_text']} {row['handled_at'] or ''}".strip()
+            if kind == "purchase":
+                rd = (row["receipt_date"] if "receipt_date" in row.keys() else "") or ""
+                if rd:
+                    line += f"（收货时间：{rd}）"
+            lines.append(line)
+        elif kind == "purchase":
+            lines.append(f"【{meta['handle_node']}】 待上传收货单（可选）-填写收货时间-点击确认收货")
         else:
             lines.append(f"【{meta['handle_node']}】 办理中")
     return lines
@@ -1153,14 +1168,16 @@ def api_approval_upload(aid):
                      user["username"] or "", ts),
                 )
                 ids.append(cur.lastrowid)
-            if stage != "apply":
-                # 办理阶段上传完成 → 已完成
+            purchase_delivery = (row["kind"] == "purchase" and stage == "delivery")
+            if stage == "apply" or purchase_delivery:
+                # 申请附件、采购收货单（可选）上传后不自动完成：采购需填写收货时间并点击「确认收货」
+                conn.execute("UPDATE approvals SET updated_at=? WHERE id=?", (ts, aid))
+            else:
+                # 财务办理阶段上传完成 → 已完成
                 conn.execute(
                     "UPDATE approvals SET status='done', handler_id=?, handler_name=?, handled_at=?, updated_at=? WHERE id=?",
                     (user["id"], user["username"] or "", ts, ts, aid),
                 )
-            else:
-                conn.execute("UPDATE approvals SET updated_at=? WHERE id=?", (ts, aid))
             ph = ",".join("?" for _ in ids)
             rows = conn.execute(f"SELECT * FROM approval_files WHERE id IN ({ph}) ORDER BY id", ids).fetchall()
             items = [_public_file(r) for r in rows]
@@ -1171,7 +1188,34 @@ def api_approval_upload(aid):
         if rel_dir:
             _prune_empty_dirs(_dir_path(rel_dir), attach_root())
         raise
-    return jsonify(ok=True, files=items, count=len(items), folder="附件/" + rel_dir, status=new_status)
+    return jsonify(ok=True, files=items, count=len(items), folder="附件/" + rel_dir, status=new_status,
+                   need_confirm=bool(purchase_delivery))
+
+
+@bp.post("/api/approvals/<int:aid>/confirm-receipt")
+def api_approval_confirm_receipt(aid):
+    """采购申请确认收货：填写收货时间并点击确认收货 → 办理完成（已完成）。收货单附件为选填。"""
+    data = body()
+    receipt_date = _date_field(data.get("receipt_date"), "收货时间", required=True)
+    with db_session() as conn:
+        row = _approval_or_404(conn, aid)
+        user = _current_user(conn)
+        if row["kind"] != "purchase":
+            raise ValueError("仅采购申请需要确认收货")
+        if row["status"] == "done":
+            raise ValueError("该采购申请已确认收货，无需重复操作")
+        if row["status"] != "processing":
+            raise ValueError("审批全部通过后才可确认收货")
+        if not (_is_admin(user) or row["applicant_id"] == user["id"]):
+            raise ValueError("仅该采购申请的申请人可以确认收货")
+        ts = now_str()
+        conn.execute(
+            "UPDATE approvals SET status='done', handler_id=?, handler_name=?, handled_at=?, receipt_date=?, updated_at=? WHERE id=?",
+            (user["id"], user["username"] or "", ts, receipt_date, ts, aid),
+        )
+        row = conn.execute("SELECT * FROM approvals WHERE id=?", (aid,)).fetchone()
+        item = _serialize(conn, row, user, detail=True)
+    return jsonify(ok=True, status="done", approval=item)
 
 
 def _file_or_404(conn, fid):
@@ -1234,8 +1278,12 @@ def api_approval_file_delete(fid):
         if not allowed and frow["stage"] == "apply" and row["applicant_id"] == user["id"] \
                 and row["status"] in ("pending", "rejected"):
             allowed = True
+        if not allowed and frow["stage"] == "delivery" and row["kind"] == "purchase" \
+                and row["applicant_id"] == user["id"] and row["status"] == "processing":
+            # 采购申请人在确认收货前可删除自己上传的收货单（收货单为选填附件）
+            allowed = True
         if not allowed:
-            raise ValueError("无权删除该附件（仅管理员可删除，或申请人在待审批/已退回时可删除申请附件）")
+            raise ValueError("无权删除该附件（仅管理员可删除；申请人可在待审批/已退回时删除申请附件，采购申请人可在确认收货前删除收货单）")
         root = attach_root().resolve()
         p = (attach_root() / (frow["rel_path"] or "")).resolve()
         try:
@@ -1308,6 +1356,8 @@ def _pdf_rows(item: dict) -> list:
             ("期望交付日期", d.get("expect_date") or ""),
             ("附件（材料采购单）", "; ".join(f["name"] for f in files.get("apply", []))),
         ]
+        if item.get("receipt_date"):
+            rows.append(("收货时间", item["receipt_date"]))
     flow_lines = item["flow"]
     rows.append(("审批流程", "\n".join(flow_lines)))
     return rows
@@ -1491,6 +1541,7 @@ def _todo_item(row) -> dict:
         "summary": _summary(row, d),
         "todo_text": meta["todo_text"],
         "handle_node": meta["handle_node"],
+        "receipt_date": (row["receipt_date"] if "receipt_date" in row.keys() else "") or "",
         "created_at": row["created_at"] or "",
         "finished_at": row["finished_at"] or "",
     }

@@ -22,8 +22,8 @@
     },
     purchase: {
       page: 'approval_purchase', title: '采购申请', deptTag: '采购部', deptErr: '请选择申请部门',
-      desc: '采购申请：选择项目编码、填写采购内容、申请部门、采购批数与期望交付日期；审批全部通过后推送采购申请人待办上传收货单。',
-      notice: '所有人均可发起采购申请：逐人审批，任一人退回则整单退回申请人（可修改后重新提交）；最后一位同意后审批结束，推送至<b>首页采购部该笔采购申请人待办</b>：该笔采购需办理上传收货单（<code>附件/采购/[项目编码]/[采购内容]/收货单/[当天日期]</code>）。<b>审批全部通过后支持打印与导出 PDF</b>。',
+      desc: '采购申请：选择项目编码、填写采购内容、申请部门、采购批数与期望交付日期；审批全部通过后推送采购申请人待办：上传收货单（可选）-填写收货时间-点击确认收货。',
+      notice: '所有人均可发起采购申请：逐人审批，任一人退回则整单退回申请人（可修改后重新提交）；最后一位同意后审批结束，推送至<b>首页采购部该笔采购申请人待办</b>：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”（收货单存放 <code>附件/采购/[项目编码]/[采购内容]/收货单/[当天日期]</code>）。<b>审批全部通过后支持打印与导出 PDF</b>。',
     },
   };
 
@@ -896,6 +896,7 @@
       add('申请部门', item.dept || '');
       add('申请采购批数', d.batches !== undefined && d.batches !== null ? d.batches : '');
       add('期望交付日期', d.expect_date || '');
+      if (item.receipt_date) add('收货时间', item.receipt_date);
     }
     return (
       `<div class="ap-info">` +
@@ -918,13 +919,18 @@
       html += `<div class="ap-files-empty">暂无${esc(STAGE_LABEL[stage] || '附件')}</div>`;
     }
     if (canUpload) {
+      const isPurchaseDelivery = item.kind === 'purchase' && stage === 'delivery';
       const stageWord = STAGE_LABEL[stage] || '办理';
       const titleText = stage === 'apply'
         ? '点击选择申请附件，或将文件拖到此处（支持所有格式）'
-        : `点击选择${stageWord}文件，或将文件拖到此处（支持所有格式，上传后完成办理）`;
+        : (isPurchaseDelivery
+          ? '点击选择收货单（可选），或将文件拖到此处（支持所有格式；上传后请填写收货时间并点击「确认收货」）'
+          : `点击选择${stageWord}文件，或将文件拖到此处（支持所有格式，上传后完成办理）`);
       const hintText = stage === 'apply'
         ? `支持所有格式，单个 ≤ 80MB，可多选；保存至 ${hint}`
-        : `支持所有格式，单个 ≤ 80MB，可多选；上传后该申请自动标记为「已完成」；保存至 ${hint}`;
+        : (isPurchaseDelivery
+          ? `收货单为可选附件，支持所有格式，单个 ≤ 80MB，可多选；确认收货前可补充或删除；保存至 ${hint}`
+          : `支持所有格式，单个 ≤ 80MB，可多选；上传后该申请自动标记为「已完成」；保存至 ${hint}`);
       html += `<div class="ap-upload" data-stage="${esc(stage)}">` + dropZoneHtml(titleText, hintText, true, '') + `</div>`;
     }
     return html;
@@ -944,7 +950,9 @@
     if (h.stage) {
       const label = STAGE_LABEL[h.stage] || h.stage;
       const canUpload = !!item.can_handle && item.status === 'processing';
-      out.push(attSectionHtml(item, h.stage, `${label}（${h.node_name || ''}）`, files[h.stage] || [], isAdmin, canUpload));
+      const canDelHandle = isAdmin || (item.kind === 'purchase' && h.stage === 'delivery'
+        && me.id === item.applicant_id && item.status === 'processing');
+      out.push(attSectionHtml(item, h.stage, `${label}（${h.node_name || ''}）`, files[h.stage] || [], canDelHandle, canUpload));
     }
     return out.join('');
   }
@@ -971,12 +979,18 @@
     if (h.stage && (item.status === 'processing' || item.status === 'done')) {
       const done = item.status === 'done';
       const files = h.files || [];
+      const statusLabel = h.status_label || (done ? '已办理' : '办理中');
+      const doneSub = esc(h.handler_name || '') + (h.handled_at ? ' · ' + esc(h.handled_at) : '')
+        + (h.receipt_date ? ' · 收货时间 ' + esc(h.receipt_date) : '');
+      const waitSub = item.kind === 'purchase'
+        ? '待上传收货单（可选）-填写收货时间-点击确认收货'
+        : '等待办理并上传' + esc(STAGE_LABEL[h.stage] || '');
       parts.push(
         `<div class="ap-step ${done ? 'done' : 'current'}">` +
         `<div class="ap-step-dot">${done ? ico('check') : ico('clock')}</div>` +
         `<div class="ap-step-main">` +
-        `<div class="ap-step-top"><span class="ap-step-node">${esc(h.node_name || '')}</span><span class="badge ${done ? 'green' : 'gold'}">${done ? '已办理' : '办理中'}</span></div>` +
-        `<div class="ap-step-sub">${done ? esc(h.handler_name || '') + (h.handled_at ? ' · ' + esc(h.handled_at) : '') : '等待办理并上传' + esc(STAGE_LABEL[h.stage] || '')}</div>` +
+        `<div class="ap-step-top"><span class="ap-step-node">${esc(h.node_name || '')}</span><span class="badge ${done ? 'green' : 'gold'}">${esc(statusLabel)}</span></div>` +
+        `<div class="ap-step-sub">${done ? doneSub : waitSub}</div>` +
         (files.length ? `<div class="ap-step-cmt">附件：${files.map((f) => esc(f.name)).join('；')}</div>` : '') +
         `</div></div>`
       );
@@ -997,12 +1011,18 @@
       parts.push(noticeHtml('info',
         `当前审批节点：<b>${esc(cur.node_name || '')}</b> · 审批人 <b>${esc(cur.approver_name || '')}</b>（第 ${item.current_step} / ${item.steps_total} 步）。`));
     } else if (item.status === 'processing') {
-      const who = item.kind === 'purchase' ? `该笔采购申请人 <b>${esc(item.applicant_name || '')}</b>` : '<b>财务部人员</b>';
-      parts.push(noticeHtml('warn',
-        `审批已全部通过：<b>${esc(km.todo_text || '')}</b>。请${who}办理并上传${esc(STAGE_LABEL[h.stage] || '附件')}（保存至 <code>${esc(folderHint(item, h.stage))}</code>）。`));
+      if (item.kind === 'purchase') {
+        parts.push(noticeHtml('warn',
+          `审批已全部通过：<b>${esc(km.todo_text || '该笔采购需办理上传收货单（可选）-填写收货时间-点击确认收货')}</b>。请该笔采购申请人 <b>${esc(item.applicant_name || '')}</b> 办理：上传收货单（可选）→ 填写收货时间 → 点击「确认收货」（收货单保存至 <code>${esc(folderHint(item, h.stage))}</code>）。`));
+      } else {
+        const who = '<b>财务部人员</b>';
+        parts.push(noticeHtml('warn',
+          `审批已全部通过：<b>${esc(km.todo_text || '')}</b>。请${who}办理并上传${esc(STAGE_LABEL[h.stage] || '附件')}（保存至 <code>${esc(folderHint(item, h.stage))}</code>）。`));
+      }
     } else if (item.status === 'done') {
+      const extra = item.kind === 'purchase' && item.receipt_date ? `，收货时间 ${esc(item.receipt_date)}` : '';
       parts.push(noticeHtml('ok',
-        `已完成：<b>${esc(item.handler_name || '')}</b> 于 ${esc((item.handled_at || '').slice(0, 19))} 办理完成（${esc(h.node_name || '')}）。`));
+        `已完成：<b>${esc(item.handler_name || '')}</b> 于 ${esc((item.handled_at || '').slice(0, 19))} 办理完成（${esc(h.node_name || '')}${extra}）。`));
     }
     parts.push(infoHtml(item));
     parts.push(attsHtml(item));
@@ -1021,6 +1041,9 @@
     if (p.can_delete) b.push(`<button class="btn danger" type="button" data-act="del">${ico('trash')}删除</button>`);
     if (p.can_edit) b.push(`<button class="btn soft" type="button" data-act="edit">${ico('edit')}修改</button>`);
     if (p.can_adjust_steps) b.push(`<button class="btn soft" type="button" data-act="steps">${ico('user')}调整后续审批人</button>`);
+    if (item.kind === 'purchase' && item.status === 'processing' && item.can_handle) {
+      b.push(`<button class="btn primary" type="button" data-act="confirm-receipt">${ico('check')}确认收货</button>`);
+    }
     if (p.can_approve) {
       b.push(`<button class="btn danger-solid" type="button" data-act="reject">退回</button>`);
       b.push(`<button class="btn primary" type="button" data-act="approve">${ico('check')}同意</button>`);
@@ -1076,6 +1099,7 @@
       on('print', () => { window.open('/api/approvals/' + item.id + '/pdf', '_blank', 'noopener'); });
       on('approve', () => openApproveModal());
       on('reject', () => openRejectModal());
+      on('confirm-receipt', () => openConfirmReceiptModal());
       on('steps', () => openAdjustStepsModal());
       on('edit', () => openApplyForm(container, item.kind, item, async () => { await refresh(); }));
       on('del', () => {
@@ -1137,10 +1161,14 @@
         fd.append('stage', stage);
         files.forEach((f) => fd.append('files', f, f.name));
         const r = await api('/api/approvals/' + item.id + '/files', { method: 'POST', form: fd });
-        toast(
-          `已上传 ${r.count} 个${STAGE_LABEL[stage] || '附件'}，保存至 ${r.folder}` + (stage !== 'apply' ? '，办理完成' : ''),
-          'ok'
-        );
+        if (r.need_confirm) {
+          toast(`已上传 ${r.count} 个收货单，保存至 ${r.folder}，请填写收货时间并点击「确认收货」`, 'ok');
+        } else {
+          toast(
+            `已上传 ${r.count} 个${STAGE_LABEL[stage] || '附件'}，保存至 ${r.folder}` + (stage !== 'apply' ? '，办理完成' : ''),
+            'ok'
+          );
+        }
         await refresh();
       } catch (e) {
         toast(e.message || '上传失败', 'err');
@@ -1148,6 +1176,33 @@
         wrap.classList.remove('is-busy');
         if (titleEl) titleEl.textContent = prevTitle;
       }
+    }
+
+    function openConfirmReceiptModal() {
+      const rdate = item.receipt_date || App.todayStr();
+      const m = openModal({
+        title: '确认收货', size: 'sm',
+        html:
+          `<div class="notice info">${ico('info')}<div>请确认本笔采购已收货并填写<b>收货时间</b>；点击「确认收货」后该采购申请将标记为「已完成」。收货单为可选附件，可在确认前上传或补充。</div></div>` +
+          `<div class="field"><label class="req">收货时间</label><input class="input" type="date" name="receipt_date" value="${esc(rdate)}"></div>`,
+        foot: `<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" data-ok>${ico('check')}确认收货</button>`,
+      });
+      const okBtn = m.foot.querySelector('[data-ok]');
+      okBtn.addEventListener('click', async () => {
+        if (okBtn.disabled) return;
+        const receipt_date = fieldVal(m.el, 'receipt_date');
+        if (!receipt_date) { toast('请选择收货时间', 'warn'); return; }
+        okBtn.disabled = true;
+        try {
+          await api('/api/approvals/' + item.id + '/confirm-receipt', { method: 'POST', body: { receipt_date } });
+          toast('已确认收货', 'ok');
+          m.close();
+          await refresh();
+        } catch (e) {
+          okBtn.disabled = false;
+          toast(e.message || '确认收货失败', 'err');
+        }
+      });
     }
 
     function openApproveModal() {

@@ -223,6 +223,9 @@
     }
     if (!res.ok) {
       if (opts.allowStatus && opts.allowStatus.indexOf(res.status) >= 0 && data) return data;
+      if (res.status === 403 && data && data.need_set_password && App.Auth && typeof App.Auth.onNeedSetPassword === 'function') {
+        App.Auth.onNeedSetPassword();
+      }
       const msg = (data && (data.error || data.message)) || ('请求失败（' + res.status + '）');
       const err = new Error(msg);
       err.status = res.status;

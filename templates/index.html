@@ -26,8 +26,17 @@
       <form id="login-form" class="login-form" autocomplete="off" hidden>
         <div class="field"><label>用户名</label><input class="input" name="username" value="" placeholder="请输入用户名" maxlength="64" autocomplete="username"></div>
         <div class="field"><label>密码</label><input class="input" type="password" name="password" placeholder="请输入密码" maxlength="64" autocomplete="current-password"></div>
+        <div class="login-forgot"><button type="button" id="forgot-pw-btn">忘记密码？</button></div>
         <div class="login-err" id="login-err"></div>
         <button class="btn primary login-btn" type="submit" id="login-btn">登 录</button>
+      </form>
+      <form id="forcepw-form" class="login-form" autocomplete="off" hidden>
+        <div class="login-hint"><span data-ico="lock"></span><span id="forcepw-hint">首次登录或密码已被管理员重置，请重新设置登录密码</span></div>
+        <div class="field"><label class="req">新密码</label><input class="input" type="password" name="new_password" placeholder="至少 6 位，请自行牢记" maxlength="64" autocomplete="new-password"></div>
+        <div class="field"><label class="req">确认新密码</label><input class="input" type="password" name="confirm" placeholder="再输入一次新密码" maxlength="64" autocomplete="new-password"></div>
+        <div class="login-err" id="forcepw-err"></div>
+        <button class="btn primary login-btn" type="submit" id="forcepw-btn">保存新密码并进入系统</button>
+        <button class="btn soft login-btn login-btn-soft" type="button" id="forcepw-logout">退出登录</button>
       </form>
       <div class="login-version">v{{ version }}</div>
     </div>

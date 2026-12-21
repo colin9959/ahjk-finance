@@ -222,6 +222,8 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'admin',
     title TEXT NOT NULL DEFAULT '',
+    -- v1.3.8：管理员创建 / 重置的密码为初始密码，普通用户须重新设置登录密码（1=需修改）
+    must_change_password INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -593,6 +595,8 @@ CREATE TABLE IF NOT EXISTS approvals (
     handler_id INTEGER NOT NULL DEFAULT 0,
     handler_name TEXT NOT NULL DEFAULT '',
     handled_at TEXT NOT NULL DEFAULT '',
+    -- v1.3.8：采购申请确认收货时填写的收货时间（YYYY-MM-DD）
+    receipt_date TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     finished_at TEXT NOT NULL DEFAULT ''
@@ -630,6 +634,18 @@ CREATE TABLE IF NOT EXISTS approval_files (
     uploaded_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_approval_files_approval ON approval_files(approval_id);
+
+-- 密码重置申请（v1.3.8：登录页「忘记密码」提交，管理员在用户设置中重置初始密码）
+CREATE TABLE IF NOT EXISTS password_reset_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    username TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    handled_at TEXT NOT NULL DEFAULT '',
+    handled_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_pw_reset_status ON password_reset_requests(status, id);
 
 -- 各类型默认审批流程（管理员在「审批流程设置」中维护；发起时快照到 approval_steps）
 CREATE TABLE IF NOT EXISTS approval_workflows (
@@ -815,6 +831,29 @@ def migrate_permission_levels_v137(conn: sqlite3.Connection):
     conn.execute("UPDATE user_permissions SET level='all' WHERE level IS NULL OR TRIM(level)=''")
 
 
+def migrate_user_password_v138(conn: sqlite3.Connection):
+    """v1.3.8：普通用户初始密码须首次登录后重新设置。
+
+    - users 增加 must_change_password 列（1=需重新设置登录密码）；
+    - 旧库首次升级时，现有普通用户的密码均为管理员设置、从未在系统内改过，统一标记为需重新设置；
+      管理员账号不受影响（0）。仅在补列时执行一次，之后不会覆盖用户已完成的修改。
+    """
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "must_change_password" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE users SET must_change_password=1 WHERE role<>'admin'")
+    conn.execute(
+        "UPDATE users SET must_change_password=0 WHERE role='admin' AND must_change_password<>0"
+    )
+
+
+def migrate_purchase_receipt_v138(conn: sqlite3.Connection):
+    """v1.3.8：采购申请确认收货增加收货时间列 receipt_date（旧库自动补列）。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(approvals)").fetchall()}
+    if "receipt_date" not in cols:
+        conn.execute("ALTER TABLE approvals ADD COLUMN receipt_date TEXT NOT NULL DEFAULT ''")
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
@@ -822,6 +861,8 @@ def init_schema(conn: sqlite3.Connection):
     migrate_project_collections(conn)
     migrate_approval_v136(conn)
     migrate_permission_levels_v137(conn)
+    migrate_user_password_v138(conn)
+    migrate_purchase_receipt_v138(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

@@ -65,6 +65,7 @@ PUBLIC_API = {
     "/api/auth/setup",
     "/api/auth/login",
     "/api/auth/logout",
+    "/api/auth/forgot-password",
 }
 
 
@@ -142,6 +143,19 @@ def _norm_title(raw):
     return s[:40]
 
 
+def _must_change_password(row):
+    """是否需要重新设置登录密码（v1.3.8）：普通用户被管理员创建或重置密码后为初始密码，须先改密；管理员恒为 False。"""
+    if not row or row["role"] == "admin":
+        return False
+    keys = row.keys() if hasattr(row, "keys") else []
+    if "must_change_password" not in keys:
+        return False
+    try:
+        return bool(row["must_change_password"])
+    except Exception:
+        return False
+
+
 def _user_public(conn, row):
     if not row:
         return None
@@ -154,6 +168,7 @@ def _user_public(conn, row):
         "departments": _user_departments(conn, row["id"]),
         "permissions": _user_permissions(conn, row),
         "permission_levels": _user_permission_levels(conn, row),
+        "must_change_password": _must_change_password(row),
     }
 
 
@@ -362,6 +377,9 @@ def _auth_guard():
         row = current_user_row(conn)
         if not row:
             return jsonify(ok=False, error="请先登录后再操作", need_login=True), 401
+        if _must_change_password(row) and not path.startswith("/api/auth/"):
+            # 普通用户使用初始密码登录后，须先重新设置登录密码才能使用系统
+            return jsonify(ok=False, error="请先重新设置登录密码后再使用系统", need_set_password=True), 403
         if path == "/api/attachments" or path.startswith("/api/attachments/"):
             # 附件（证书扫描件 / 项目合同）按归属记录对应的模块校验权限
             if row["role"] != "admin":
@@ -458,7 +476,7 @@ def auth_login():
     session.clear()
     session["uid"] = row["id"]
     session.permanent = True
-    return jsonify(ok=True, user=user)
+    return jsonify(ok=True, user=user, need_set_password=bool(user.get("must_change_password")))
 
 
 @bp.post("/api/auth/logout")
@@ -477,13 +495,80 @@ def auth_change_password():
         row = current_user_row(conn)
         if not row:
             return jsonify(ok=False, error="请先登录后再操作", need_login=True), 401
-        if not check_password_hash(row["password_hash"], old):
+        forced = _must_change_password(row)
+        if not forced and not check_password_hash(row["password_hash"], old):
             raise ValueError("原密码不正确")
         _check_new_password(new, confirm)
+        if forced and check_password_hash(row["password_hash"], new):
+            raise ValueError("新密码不能与初始密码相同，请设置新的登录密码")
+        ts = now_str()
         conn.execute(
-            "UPDATE users SET password_hash=?, updated_at=? WHERE id=?",
-            (generate_password_hash(new, method=HASH_METHOD), now_str(), row["id"]),
+            "UPDATE users SET password_hash=?, must_change_password=0, updated_at=? WHERE id=?",
+            (generate_password_hash(new, method=HASH_METHOD), ts, row["id"]),
         )
+        # 用户已自行重新设置登录密码：其待处理的忘记密码申请一并标记为已处理
+        conn.execute(
+            "UPDATE password_reset_requests SET status='handled', handled_at=?, handled_by=? WHERE user_id=? AND status='pending'",
+            (ts, row["username"] or "", row["id"]),
+        )
+    return jsonify(ok=True)
+
+
+@bp.post("/api/auth/forgot-password")
+def auth_forgot_password():
+    """登录页「忘记密码」：提交重置申请，由管理员在「用户设置」中重新设置初始密码（公开接口，不泄露账号是否存在）。"""
+    data = request.get_json(silent=True) or {}
+    username = (data.get("username") or "").strip()
+    if not username:
+        raise ValueError("请填写用户名")
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+        if row and row["role"] != "admin":
+            exist = conn.execute(
+                "SELECT id FROM password_reset_requests WHERE user_id=? AND status='pending'", (row["id"],)
+            ).fetchone()
+            if not exist:
+                conn.execute(
+                    "INSERT INTO password_reset_requests(user_id, username, status, created_at) VALUES (?,?, 'pending', ?)",
+                    (row["id"], row["username"], now_str()),
+                )
+    return jsonify(ok=True, message="已提交密码重置申请，请联系管理员重新设置初始密码")
+
+
+@bp.get("/api/auth/reset-requests")
+def api_reset_requests():
+    """管理员查看待处理的密码重置申请。"""
+    with db_session() as conn:
+        me = current_user_row(conn)
+        if not me or me["role"] != "admin":
+            return jsonify(ok=False, error="该功能仅管理员可使用", need_permission=True), 403
+        rows = conn.execute(
+            """SELECT r.*, u.title AS title, u.role AS role FROM password_reset_requests r
+               LEFT JOIN users u ON u.id = r.user_id
+               WHERE r.status='pending' ORDER BY r.id DESC"""
+        ).fetchall()
+        items = [{
+            "id": r["id"], "user_id": r["user_id"], "username": r["username"],
+            "title": r["title"] or "", "created_at": r["created_at"],
+        } for r in rows]
+    return jsonify(ok=True, requests=items)
+
+
+@bp.post("/api/auth/reset-requests/<int:rid>/dismiss")
+def api_reset_request_dismiss(rid):
+    """管理员忽略一条密码重置申请（不重置密码）。"""
+    with db_session() as conn:
+        me = current_user_row(conn)
+        if not me or me["role"] != "admin":
+            return jsonify(ok=False, error="该功能仅管理员可使用", need_permission=True), 403
+        row = conn.execute("SELECT * FROM password_reset_requests WHERE id=?", (rid,)).fetchone()
+        if not row:
+            raise ValueError("申请不存在")
+        if row["status"] == "pending":
+            conn.execute(
+                "UPDATE password_reset_requests SET status='dismissed', handled_at=?, handled_by=? WHERE id=?",
+                (now_str(), me["username"] or "", rid),
+            )
     return jsonify(ok=True)
 
 
@@ -501,7 +586,15 @@ def api_users():
             u["created_at"] = r["created_at"]
             u["updated_at"] = r["updated_at"]
             users.append(u)
-    return jsonify(ok=True, users=users, modules=PERMISSION_MODULES, dept_options=DEPARTMENTS, perm_levels=PERM_LEVELS)
+        pending = conn.execute(
+            "SELECT * FROM password_reset_requests WHERE status='pending' ORDER BY id DESC"
+        ).fetchall()
+        reset_requests = [{
+            "id": r["id"], "user_id": r["user_id"], "username": r["username"],
+            "created_at": r["created_at"],
+        } for r in pending]
+    return jsonify(ok=True, users=users, modules=PERMISSION_MODULES, dept_options=DEPARTMENTS,
+                   perm_levels=PERM_LEVELS, reset_requests=reset_requests)
 
 
 @bp.post("/api/auth/users")
@@ -519,8 +612,9 @@ def api_user_create():
             raise ValueError(f"用户名“{username}”已存在")
         _check_new_password(pw, confirm)
         ts = now_str()
+        # 管理员设置的密码为初始密码：普通用户首次登录后须重新设置登录密码
         cur = conn.execute(
-            "INSERT INTO users(username, password_hash, role, title, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO users(username, password_hash, role, title, must_change_password, created_at, updated_at) VALUES (?,?,?,?,1,?,?)",
             (username, generate_password_hash(pw, method=HASH_METHOD), "user", title, ts, ts),
         )
         uid = cur.lastrowid
@@ -550,9 +644,15 @@ def api_user_update(uid):
             pw = data.get("password")
             confirm = data.get("confirm") if data.get("confirm") is not None else pw
             _check_new_password(pw, confirm)
+            # 管理员重置的密码同样为初始密码：用户下次登录须重新设置登录密码
             conn.execute(
-                "UPDATE users SET password_hash=?, updated_at=? WHERE id=?",
+                "UPDATE users SET password_hash=?, must_change_password=1, updated_at=? WHERE id=?",
                 (generate_password_hash(pw, method=HASH_METHOD), ts, uid),
+            )
+            me = current_user_row(conn)
+            conn.execute(
+                "UPDATE password_reset_requests SET status='handled', handled_at=?, handled_by=? WHERE user_id=? AND status='pending'",
+                (ts, (me["username"] if me else "") or "", uid),
             )
         if not is_admin and ("permissions" in data or "permission_levels" in data):
             raw_perms = data.get("permissions") if "permissions" in data else data.get("permission_levels")
@@ -583,6 +683,7 @@ def api_user_delete(uid):
             raise ValueError("管理员账号不能删除")
         conn.execute("DELETE FROM user_permissions WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM user_departments WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM password_reset_requests WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM users WHERE id=?", (uid,))
     return jsonify(ok=True)
 
@@ -602,6 +703,7 @@ def reset_admin_password():
     with db_session() as conn:
         conn.execute("DELETE FROM user_permissions")
         conn.execute("DELETE FROM user_departments")
+        conn.execute("DELETE FROM password_reset_requests")
         conn.execute("DELETE FROM users")
     return True
 

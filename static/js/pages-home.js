@@ -121,11 +121,11 @@
   function purchaseBlock(d, data) {
     const list = (data.todos && data.todos.purchase) || [];
     return (
-      `<div class="dept-note">采购申请审批全部通过后，推送至该笔采购申请人的「采购部待办事项」：上传收货单后完成。</div>` +
+      `<div class="dept-note">采购申请审批全部通过后，推送至该笔采购申请人的「采购部待办事项」：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”。</div>` +
       `<div class="dept-sec-title">采购部待办事项${list.length ? `（${list.length}）` : ''}</div>` +
       (list.length
-        ? `<div class="todo-list">${list.map((x) => todoItemHtml(x, '去上传收货单')).join('')}</div>`
-        : `<div class="dept-ok">${ico('check')}暂无待办理的采购收货单事项</div>`)
+        ? `<div class="todo-list">${list.map((x) => todoItemHtml(x, '去确认收货')).join('')}</div>`
+        : `<div class="dept-ok">${ico('check')}暂无待确认收货的采购事项</div>`)
     );
   }
 

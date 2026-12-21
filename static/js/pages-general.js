@@ -1152,7 +1152,7 @@
   // =====================================================================
   // 系统管理 · 用户设置（仅管理员）
   // =====================================================================
-  const U = { users: null, modules: null, deptOptions: [], permLevels: [] };
+  const U = { users: null, modules: null, deptOptions: [], permLevels: [], resetRequests: [] };
   const DEPT_LABEL = { finance: '财务部', business: '业务部', general: '综合部', purchase: '采购部' };
   const DEFAULT_DEPTS = ['综合部', '财务部', '采购部', '工程部', '经营部'];
   const DEFAULT_PERM_LEVELS = [
@@ -1163,7 +1163,7 @@
   const PERM_LEVEL_NAMES = { all: '全部', view: '只浏览', add: '只新增不可删除' };
   let usersSeq = 0;
 
-  function usersReset() { usersSeq++; U.users = null; U.modules = null; U.deptOptions = []; U.permLevels = []; }
+  function usersReset() { usersSeq++; U.users = null; U.modules = null; U.deptOptions = []; U.permLevels = []; U.resetRequests = []; }
 
   async function loadUsers(container) {
     const my = ++usersSeq;
@@ -1180,6 +1180,7 @@
     U.modules = d.modules || [];
     U.deptOptions = (d.dept_options && d.dept_options.length) ? d.dept_options : DEFAULT_DEPTS.slice();
     U.permLevels = (d.perm_levels && d.perm_levels.length) ? d.perm_levels : DEFAULT_PERM_LEVELS.slice();
+    U.resetRequests = d.reset_requests || [];
     paintUsers(container);
   }
 
@@ -1204,16 +1205,31 @@
   function paintUsers(container) {
     const users = U.users || [];
     const mods = U.modules || [];
+    const reqs = U.resetRequests || [];
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">系统管理</span>用户设置</div>` +
-      `<div class="page-desc">管理员可新增普通用户，设置<b>所属部门（可多选）</b>与<b>职务</b>，并为普通用户分配可访问的模块及每个模块的<b>权限级别</b>（全部 / 只浏览 / 只新增不可删除）；未开通的模块在侧栏隐藏，接口也会拒绝访问。审批模块（付款/开票/保证金/采购申请）默认对所有登录用户开放。管理员账号拥有全部模块权限，密码请在右上角账号菜单中修改。</div></div>` +
+      `<div class="page-desc">管理员可新增普通用户，设置<b>所属部门（可多选）</b>与<b>职务</b>，并为普通用户分配可访问的模块及每个模块的<b>权限级别</b>（全部 / 只浏览 / 只新增不可删除）；未开通的模块在侧栏隐藏，接口也会拒绝访问。审批模块（付款/开票/保证金/采购申请）默认对所有登录用户开放。管理员账号拥有全部模块权限，密码请在右上角账号菜单中修改。<b>管理员为普通用户创建账号或重置密码时设置的均为初始密码，用户登录后须重新设置登录密码。</b></div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-users-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn primary" type="button" data-users-act="new">${ico('plus')}新增普通用户</button>` +
       `</div></div>`;
     const notice = noticeHtml('info',
-      `部门可选：${(U.deptOptions.length ? U.deptOptions : DEFAULT_DEPTS).join('、')}（可多选）；职务可自定义填写，用于审批流程与首页展示。普通用户只能看到管理员分配的部门与模块，首页只展示有权限的部门概览与待办（财务部待办仅推送给管理员或所属部门含「财务部」的用户）；权限修改后即时生效。模块权限级别：<b>全部</b>＝可查看、新增、修改、删除；<b>只浏览</b>＝只能查看、导出、打印，不能新增/修改/删除；<b>只新增不可删除</b>＝可查看、新增/导入/上传新记录，不能修改已有记录、不能删除（含批量删除、覆盖导入）。`);
+      `部门可选：${(U.deptOptions.length ? U.deptOptions : DEFAULT_DEPTS).join('、')}（可多选）；职务可自定义填写，用于审批流程与首页展示。普通用户只能看到管理员分配的部门与模块，首页只展示有权限的部门概览与待办（财务部待办仅推送给管理员或所属部门含「财务部」的用户）；权限修改后即时生效。模块权限级别：<b>全部</b>＝可查看、新增、修改、删除；<b>只浏览</b>＝只能查看、导出、打印，不能新增/修改/删除；<b>只新增不可删除</b>＝可查看、新增/导入/上传新记录，不能修改已有记录、不能删除（含批量删除、覆盖导入）。普通用户忘记密码时可在登录页点击「忘记密码」提交申请，管理员在本页看到申请后为其重新设置新的初始密码，用户用新密码登录后需再次重新设置登录密码。`);
+    const reqHtml = reqs.length
+      ? `<div class="card"><div class="mini-title"><span>密码重置申请（${reqs.length}）</span><span class="line"></span></div>` +
+        `<div class="hint" style="margin-bottom:10px">以下普通用户在登录页点击了「忘记密码」，请点击「重置登录密码」为其设置新的初始密码（重置后用户登录须再次重新设置登录密码）；也可点击「忽略」不处理。</div>` +
+        `<div class="table-wrap"><table class="tbl"><thead><tr><th>用户名</th><th>申请时间</th><th class="right">操作</th></tr></thead><tbody>` +
+        reqs.map((r) => (
+          `<tr><td><span class="strong" style="font-weight:600">${esc(r.username)}</span></td>` +
+          `<td class="small muted nowrap">${esc((r.created_at || '').slice(0, 16))}</td>` +
+          `<td class="ops">` +
+          `<button class="btn link" type="button" data-reset-user="${r.user_id}">重置登录密码</button>` +
+          `<button class="btn link danger" type="button" data-reset-dismiss="${r.id}">忽略</button>` +
+          `</td></tr>`
+        )).join('') +
+        `</tbody></table></div></div>`
+      : '';
     const tableHtml =
       `<div class="table-wrap"><table class="tbl"><thead><tr>` +
       `<th class="w-idx">序号</th><th>用户名</th><th>角色</th><th>部门 / 职务</th><th>可访问模块</th><th>创建时间</th><th>更新时间</th><th class="right">操作</th>` +
@@ -1238,7 +1254,7 @@
         return (
           `<tr>` +
           `<td class="num dim">${i + 1}</td>` +
-          `<td><span class="strong" style="font-weight:600">${esc(u.username)}</span></td>` +
+          `<td><span class="strong" style="font-weight:600">${esc(u.username)}</span>${(!isAdmin && u.must_change_password) ? ` <span class="badge gold" title="当前为初始密码，用户登录后需重新设置登录密码">待重新设置密码</span>` : ''}</td>` +
           `<td><span class="badge ${isAdmin ? 'gold' : 'neutral'}">${isAdmin ? '管理员' : '普通用户'}</span></td>` +
           `<td>${deptChips}${titleText}</td>` +
           `<td>${chips}</td>` +
@@ -1252,10 +1268,25 @@
         );
       }).join('') +
       `</tbody></table></div>`;
-    container.innerHTML = head + notice + `<div class="card">${tableHtml}</div>`;
+    container.innerHTML = head + notice + reqHtml + `<div class="card">${tableHtml}</div>`;
 
     container.querySelector('[data-users-act="refresh"]').addEventListener('click', () => loadUsers(container));
     container.querySelector('[data-users-act="new"]').addEventListener('click', () => openUserModal(container, null));
+    container.querySelectorAll('[data-reset-user]').forEach((b) => b.addEventListener('click', () => {
+      const rec = users.find((x) => x.id === Number(b.dataset.resetUser));
+      if (rec) openUserModal(container, rec, { focusPassword: true });
+    }));
+    container.querySelectorAll('[data-reset-dismiss]').forEach((b) => b.addEventListener('click', () => {
+      confirm({
+        title: '忽略密码重置申请', okText: '确认忽略',
+        text: '忽略后不会重置该用户的密码；用户仍可在登录页再次点击「忘记密码」重新提交申请。',
+        onOk: async () => {
+          await api('/api/auth/reset-requests/' + b.dataset.resetDismiss + '/dismiss', { method: 'POST' });
+          toast('已忽略该密码重置申请', 'ok');
+          await loadUsers(container);
+        },
+      });
+    }));
     container.querySelectorAll('[data-user-edit]').forEach((b) => b.addEventListener('click', () => {
       const rec = users.find((x) => x.id === Number(b.dataset.userEdit));
       if (rec) openUserModal(container, rec);
@@ -1275,8 +1306,9 @@
     }));
   }
 
-  function openUserModal(container, rec) {
+  function openUserModal(container, rec, opts) {
     const isEdit = !!rec;
+    const focusPw = !!(opts && opts.focusPassword);
     const isAdminRow = isEdit && rec.role === 'admin';
     const mods = U.modules || [];
     const deptOpts = U.deptOptions && U.deptOptions.length ? U.deptOptions : DEFAULT_DEPTS;
@@ -1312,14 +1344,16 @@
       `<label class="check-line"><input type="checkbox" name="dept" value="${esc(dp)}" ${hasDept.has(dp) ? 'checked' : ''}> ${esc(dp)}</label>`
     ).join('');
     formModal({
-      title: isEdit ? (isAdminRow ? '编辑管理员部门 / 职务' : `编辑用户 · ${esc(rec.username)}`) : '新增普通用户', size: 'lg',
+      title: isEdit ? (isAdminRow ? '编辑管理员部门 / 职务' : (focusPw ? `重置登录密码 · ${esc(rec.username)}` : `编辑用户 · ${esc(rec.username)}`)) : '新增普通用户', size: 'lg',
       html:
         (isAdminRow
           ? `<div class="notice info">${ico('info')}<div>管理员账号的用户名与密码请在右上角账号菜单中修改；此处可设置管理员的所属部门与职务。</div></div>`
-          : `<div class="form-grid">` +
+          : (focusPw ? `<div class="notice warn">${ico('alert')}<div>用户 <b>${esc(rec.username)}</b> 已提交「忘记密码」申请，请为其设置新的登录密码（作为<b>初始密码</b>）。用户使用新密码登录后，系统会要求其再次重新设置登录密码。</div></div>` : '') +
+            `<div class="form-grid">` +
             `<div class="field"><label class="req">用户名</label><input class="input" name="username" value="${esc(isEdit ? rec.username : '')}" ${isEdit ? 'disabled' : ''} maxlength="32" placeholder="2–32 个字符，不含空格" autocomplete="off"></div>` +
-            `<div class="field"><label>${isEdit ? '重置登录密码（留空不修改）' : '登录密码'}</label><input class="input" type="password" name="password" maxlength="64" placeholder="至少 6 位" autocomplete="new-password"></div>` +
+            `<div class="field"><label${isEdit && !focusPw ? '' : ' class="req"'}>${isEdit ? '重置登录密码（留空不修改，重置后为初始密码）' : '初始登录密码'}</label><input class="input" type="password" name="password" maxlength="64" placeholder="${isEdit ? '留空不修改；重置后为初始密码' : '至少 6 位，首次登录时需重新设置'}" autocomplete="new-password"></div>` +
             `<div class="field"><label>确认密码</label><input class="input" type="password" name="confirm" maxlength="64" placeholder="再输入一次密码" autocomplete="new-password"></div>` +
+            `<div class="hint" style="grid-column:1/-1">管理员设置的密码为<b>初始密码</b>：普通用户首次登录时须重新设置登录密码后才能使用系统；管理员重置密码后，用户用新的初始密码登录时同样须再次重新设置登录密码。</div>` +
             `</div>`) +
         `<div class="mini-title"><span>部门与职务</span><span class="line"></span></div>` +
         `<div class="form-grid">` +
@@ -1337,6 +1371,10 @@
             if (cb.checked && !sel.value) sel.value = 'all';
           });
         });
+        if (focusPw) {
+          const pwEl = el.querySelector('input[name="password"]');
+          if (pwEl) setTimeout(() => pwEl.focus(), 80);
+        }
       },
       onSubmit: async (m) => {
         const departments = Array.from(m.el.querySelectorAll('input[name="dept"]:checked')).map((x) => x.value);
@@ -1349,6 +1387,7 @@
           if (pw.length < 6) throw new Error('密码至少 6 位');
           if (pw !== confirmPw) throw new Error('两次输入的密码不一致');
         }
+        if (focusPw && !pw) throw new Error('请输入新的登录密码（作为初始密码）');
         if (isAdminRow) {
           await api('/api/auth/users/' + rec.id, { method: 'PUT', body: { departments, title } });
           toast('管理员部门 / 职务已更新', 'ok');
@@ -1357,14 +1396,14 @@
           const payload = { permissions: perms, departments, title };
           if (pw) { payload.password = pw; payload.confirm = confirmPw; }
           await api('/api/auth/users/' + rec.id, { method: 'PUT', body: payload });
-          toast('用户信息已更新', 'ok');
+          toast(pw ? '用户信息已更新，登录密码已重置为初始密码（用户登录后需重新设置）' : '用户信息已更新', 'ok');
         } else {
           const username = fieldVal(m.el, 'username');
           if (!username) throw new Error('请填写用户名');
-          if (!pw) throw new Error('请设置登录密码');
+          if (!pw) throw new Error('请设置初始登录密码');
           const perms = collectPerms(m.el);
           await api('/api/auth/users', { method: 'POST', body: { username, password: pw, confirm: confirmPw, permissions: perms, departments, title } });
-          toast('普通用户已创建', 'ok');
+          toast('普通用户已创建（初始密码，用户首次登录需重新设置登录密码）', 'ok');
         }
         await loadUsers(container);
       },

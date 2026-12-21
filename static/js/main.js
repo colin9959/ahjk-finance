@@ -177,19 +177,19 @@
         `<div class="help-step"><div class="n">财务部</div><div class="t">日常账务 · 项目与发票 · 统计与分析 · 审批</div><div class="d">流水表、报销登记、项目编码库、发票查询统计、供应商库、项目回款统计、保证金查询、汇总查询统计，以及付款申请、开票申请、保证金申请。审批全部通过后推送财务部首页待办办理并上传回单 / 发票。</div></div>` +
         `<div class="help-step"><div class="n">业务部</div><div class="t">合作项目结算</div><div class="d">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票 PDF / 税务局导出 Excel 识别，也可手动录入；数据独立保存，不写入财务部发票查询统计。可按项目编号查询并导出与《合作项目结算》同版式的 Excel。</div></div>` +
         `<div class="help-step"><div class="n">综合部</div><div class="t">仓管台账 · 证书统计</div><div class="d">仓管台账包含参数表、入库记录、出库记录、库存统计四个小模块，支持导入现有《仓库台账》Excel；出库记录可按项目编码查询与导出，四类数据均支持批量删除。证书统计分为公司证书与人员证书，记录有效期，到期前 6 个月开始预警，剩余 3 个月或已过期时每次进入证书统计栏目会弹窗提醒（仓管台账不弹窗）。</div></div>` +
-        `<div class="help-step"><div class="n">采购部</div><div class="t">采购申请 · 收货单办理</div><div class="d">所有人可发起采购申请，按管理员配置的审批流程逐人审批；全部同意后推送至首页采购部该笔采购申请人待办，办理并上传收货单后完成。审批完成后支持打印与导出 PDF。</div></div>` +
+        `<div class="help-step"><div class="n">采购部</div><div class="t">采购申请 · 确认收货</div><div class="d">所有人可发起采购申请，按管理员配置的审批流程逐人审批；全部同意后推送至首页采购部该笔采购申请人待办：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”。审批完成后支持打印与导出 PDF。</div></div>` +
         `</div>` +
         `<div class="mini-title"><span>审批模块</span><span class="line"></span></div>` +
         `<ul class="help-list">` +
         `<li><b>发起与审批：</b>付款申请、开票申请、保证金申请、采购申请对所有登录用户开放；按管理员在「审批流程设置」中配置的流程逐人审批（管理员发起时还可单独调整本单审批人），同意后流转至下一位，任一人退回则整单退回申请人（可修改后重新提交），最后一位同意后审批结束。</li>` +
-        `<li><b>办理待办：</b>财务类申请（付款 / 开票 / 保证金）审批结束后推送到财务部人员首页「财务部待办事项」，由财务部人员上传回单（<code>附件/财务/[项目编码]/付款/回单/[当天日期]</code>）或发票（<code>附件/财务/[项目编码]/开票/[当天日期]</code>）、保证金回单（<code>附件/财务/保证金/[项目名称]/[当天日期]</code>）；采购申请推送到首页采购部申请人的待办，上传收货单（<code>附件/采购/[项目编码]/[采购内容]/收货单/[当天日期]</code>）。</li>` +
+        `<li><b>办理待办：</b>财务类申请（付款 / 开票 / 保证金）审批结束后推送到财务部人员首页「财务部待办事项」，由财务部人员上传回单（<code>附件/财务/[项目编码]/付款/回单/[当天日期]</code>）或发票（<code>附件/财务/[项目编码]/开票/[当天日期]</code>）、保证金回单（<code>附件/财务/保证金/[项目名称]/[当天日期]</code>）；采购申请推送到首页采购部申请人的待办，需办理“上传收货单（可选）-填写收货时间-点击确认收货”（收货单存放于 <code>附件/采购/[项目编码]/[采购内容]/收货单/[当天日期]</code>），点击确认收货后该申请才标记为已完成。</li>` +
         `<li><b>打印与导出：</b>审批全部通过后，详情内可打印 / 导出 PDF（单张审批单，版式参照《审批格式》模板），列表页可按筛选条件导出 Excel。</li>` +
         `</ul>` +
         `<div class="mini-title"><span>首页与账号</span><span class="line"></span></div>` +
         `<ul class="help-list">` +
         `<li><b>首页概览：</b>登录后默认显示部门卡片、待办与概览——财务部显示账户余额合计、保证金待退还金额与财务部待办事项；采购部显示采购部待办事项；综合部显示证书数量与临期预警；另有「待我审批」待办列表。</li>` +
         `<li><b>管理员账号：</b>首次进入系统时可自定义管理员用户名（留空默认「安徽交科」）并设置密码；管理员可新增普通用户，设置所属部门（可多选）与职务，并勾选可访问的模块；审批模块默认对所有登录用户开放。</li>` +
-        `<li><b>普通用户：</b>只能看到管理员分配的部门与模块，首页只显示有权限的部门卡片；可在右上角账号菜单修改自己的登录密码。</li>` +
+        `<li><b>普通用户密码：</b>管理员创建用户时设置的密码、以及管理员重置的密码均为<b>初始密码</b>，用户登录后需先重新设置登录密码才能使用系统；若忘记密码，可在登录页点击「忘记密码」提交申请，由管理员在「用户设置」中查看并重新设置新的初始密码，用户用新的登录密码登录后需再次设置新的登录密码。登录后也可在右上角账号菜单修改自己的登录密码。</li>` +
         `</ul>` +
         `<div class="mini-title"><span>常见问题</span><span class="line"></span></div>` +
         `<ul class="help-list">` +
@@ -699,15 +699,49 @@
     if (pr) pr.textContent = role;
   }
 
-  function showLogin() {
+  function needSetPassword() {
+    return !!(auth.info && auth.info.user && auth.info.user.must_change_password);
+  }
+
+  function showForcePwForm() {
     const root = document.getElementById('login-root');
     const setupForm = document.getElementById('setup-form');
     const loginForm = document.getElementById('login-form');
+    const ff = document.getElementById('forcepw-form');
+    document.getElementById('app').hidden = true;
+    root.hidden = false;
+    document.body.classList.add('login-open');
+    setupForm.hidden = true;
+    loginForm.hidden = true;
+    if (ff) {
+      ff.hidden = false;
+      ff.querySelector('[name="new_password"]').value = '';
+      ff.querySelector('[name="confirm"]').value = '';
+      setLoginErr('forcepw-err', '');
+      const hint = document.getElementById('forcepw-hint');
+      if (hint) {
+        const uname = (auth.info.user && auth.info.user.username) || '';
+        hint.textContent = `账号「${uname}」当前使用初始密码，首次登录或管理员重置密码后需重新设置登录密码`;
+      }
+      App.renderIcons(root);
+      const target = ff.querySelector('[name="new_password"]');
+      if (target) setTimeout(() => target.focus(), 60);
+    }
+  }
+
+  function showLogin() {
+    if (needSetPassword()) { showForcePwForm(); return; }
+    const root = document.getElementById('login-root');
+    const setupForm = document.getElementById('setup-form');
+    const loginForm = document.getElementById('login-form');
+    const forceForm = document.getElementById('forcepw-form');
     const initialized = !!auth.info.initialized;
     document.getElementById('app').hidden = true;
     root.hidden = false;
+    document.body.classList.add('login-open');
     setupForm.hidden = initialized;
     loginForm.hidden = !initialized;
+    if (forceForm) forceForm.hidden = true;
     setLoginErr('setup-err', '');
     setLoginErr('login-err', '');
     App.renderIcons(root);
@@ -718,6 +752,7 @@
   function hideLogin() {
     document.getElementById('login-root').hidden = true;
     document.getElementById('app').hidden = false;
+    document.body.classList.remove('login-open');
   }
 
   function clearAppView() {
@@ -734,6 +769,12 @@
       if (root && !root.hidden) return;
       clearAppView();
       refreshAuth().then(() => { if (!auth.info.user) showLogin(); });
+    },
+    onNeedSetPassword() {
+      const root = document.getElementById('login-root');
+      if (root && !root.hidden) return;
+      clearAppView();
+      refreshAuth().then(() => showLogin());
     },
   };
 
@@ -788,8 +829,14 @@
         auth.info = { initialized: true, user: res.user, adminUsername: res.user.username, modules: auth.info.modules || [] };
         applyAuth(res.user, auth.info.modules);
         pInput.value = '';
-        toast('登录成功', 'ok');
-        await enterApp(true);
+        if (res.user && res.user.must_change_password) {
+          loginForm.reset();
+          showForcePwForm();
+          toast('当前为初始密码，请先重新设置登录密码', 'warn');
+        } else {
+          toast('登录成功', 'ok');
+          await enterApp(true);
+        }
       } catch (err) {
         setLoginErr('login-err', err.message || '登录失败');
         if (err.status === 400 && err.data && err.data.need_setup) { await refreshAuth(); showLogin(); }
@@ -797,6 +844,66 @@
         btn.disabled = false;
         btn.textContent = '登 录';
       }
+    });
+
+    const forceForm = document.getElementById('forcepw-form');
+    if (forceForm) {
+      forceForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        setLoginErr('forcepw-err', '');
+        const nInput = forceForm.querySelector('[name="new_password"]');
+        const cInput = forceForm.querySelector('[name="confirm"]');
+        const newPw = nInput.value;
+        const confirmPw = cInput.value;
+        if (!newPw) { setLoginErr('forcepw-err', '请设置新的登录密码'); return; }
+        if (newPw !== newPw.trim()) { setLoginErr('forcepw-err', '密码首尾不能包含空格'); return; }
+        if (newPw.length < 6) { setLoginErr('forcepw-err', '密码至少 6 位'); return; }
+        if (newPw !== confirmPw) { setLoginErr('forcepw-err', '两次输入的新密码不一致'); return; }
+        const btn = document.getElementById('forcepw-btn');
+        btn.disabled = true;
+        btn.textContent = '正在保存…';
+        try {
+          await api('/api/auth/change-password', { method: 'POST', body: { new_password: newPw, confirm: confirmPw }, allow401: true });
+          auth.info.user = Object.assign({}, auth.info.user, { must_change_password: false });
+          applyAuth(auth.info.user, auth.info.modules);
+          nInput.value = '';
+          cInput.value = '';
+          toast('登录密码已设置', 'ok');
+          await enterApp(true);
+        } catch (err) {
+          setLoginErr('forcepw-err', err.message || '设置失败');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '保存新密码并进入系统';
+        }
+      });
+      const outBtn = document.getElementById('forcepw-logout');
+      if (outBtn) outBtn.addEventListener('click', async () => {
+        try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
+        auth.info = { initialized: true, user: null, adminUsername: auth.info.adminUsername, modules: auth.info.modules || [] };
+        applyAuth(null);
+        showLogin();
+      });
+    }
+
+    const forgotBtn = document.getElementById('forgot-pw-btn');
+    if (forgotBtn) forgotBtn.addEventListener('click', () => openForgotPassword());
+  }
+
+  function openForgotPassword() {
+    formModal({
+      title: '忘记密码',
+      size: 'sm',
+      html:
+        `<div class="notice info">${ico('info')}<div>请输入您的用户名并提交申请，管理员在「用户设置」中看到申请后会为您重新设置新的初始密码；您用新的登录密码登录后需再次设置新的登录密码。</div></div>` +
+        `<div class="field"><label class="req">用户名</label><input class="input" name="username" maxlength="32" placeholder="请输入您的登录用户名" autocomplete="username"></div>`,
+      submitText: '提交申请',
+      onSubmit: async (m) => {
+        const username = fieldVal(m.el, 'username').trim();
+        if (!username) throw new Error('请填写用户名');
+        const r = await api('/api/auth/forgot-password', { method: 'POST', body: { username }, allow401: true });
+        toast((r && r.message) || '已提交密码重置申请，请联系管理员重新设置初始密码', 'ok');
+      },
     });
   }
 
@@ -903,7 +1010,7 @@
     App.renderIcons(document);
     bindAuthForms();
     const st = await refreshAuth();
-    if (st.user) await enterApp(false);
+    if (st.user && !st.user.must_change_password) await enterApp(false);
     else showLogin();
   }
 
