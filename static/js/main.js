@@ -637,6 +637,7 @@
     App.state.user = u;
     App.state.isAdmin = !!(u && u.role === 'admin');
     App.state.permissions = u && Array.isArray(u.permissions) ? u.permissions.slice() : [];
+    App.state.permissionLevels = u && u.permission_levels && typeof u.permission_levels === 'object' ? Object.assign({}, u.permission_levels) : {};
     if (Array.isArray(modules) && modules.length) App.state.modules = modules;
   }
 

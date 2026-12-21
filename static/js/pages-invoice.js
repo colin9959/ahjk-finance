@@ -55,13 +55,14 @@
 
   function paintProjects(container) {
     const f = pj.filters;
+    const canAdd = App.canAdd('projects');
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">03</span>项目编码库</div>` +
       `<div class="page-desc">按项目编码表直接导入。项目编码用于销售发票的工程编号、报销登记以及回款统计；<b>同一账户下的所有公司共用同一份项目编码库</b>，任一公司新增、导入或修改后，其他公司立即可见可用；在销售发票中勾选项目编码后会自动带出工程名称。项目编码表按 <b>AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数</b>顺序排列；各模块选择项目编码的下拉框均可输入编码或名称模糊搜索。每个项目可在操作列「合同」中上传<b>合同扫描件</b>（按项目存放于 data/附件/合同/[项目编码-项目名称] 子文件夹，Docker / NAS 为 /data/附件/合同/[项目编码-项目名称]），支持预览、下载。</div></div>` +
       `<div class="page-actions">` +
-      `<button class="btn" type="button" data-act="import">${ico('upload')}导入项目编码表</button>` +
-      `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增项目</button>` +
+      (canAdd ? `<button class="btn" type="button" data-act="import">${ico('upload')}导入项目编码表</button>` : '') +
+      (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增项目</button>` : '') +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +
       `</div></div>` +
       `<div class="toolbar" id="pj-filters">` +
@@ -72,8 +73,10 @@
       `</div>` +
       `<div id="pj-dyn"></div>`;
 
-    container.querySelector('[data-act="new"]').addEventListener('click', () => projectModal(container, null));
-    container.querySelector('[data-act="import"]').addEventListener('click', () => openProjectImport(container));
+    const bNew = container.querySelector('[data-act="new"]');
+    if (bNew) bNew.addEventListener('click', () => projectModal(container, null));
+    const bImport = container.querySelector('[data-act="import"]');
+    if (bImport) bImport.addEventListener('click', () => openProjectImport(container));
     container.querySelector('[data-act="export"]').addEventListener('click', () => {
       const q = qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q });
       App.download('/api/export/projects' + q).catch((e) => toast(e.message, 'err'));
@@ -91,13 +94,16 @@
     const host = container.querySelector('#pj-dyn');
     if (!host) return;
     const list = pj.list;
+    const canAdd = App.canAdd('projects');
+    const canEdit = App.canEdit('projects');
+    const canDelete = App.canDelete('projects');
     const totalAmount = list.reduce((s, p) => s + Number(p.contract_amount || 0), 0);
     const pg = App.paginate('projects', list);
     const pageRows = pg.rows;
     let table;
     if (!list.length) {
       table = emptyHtml('暂无项目编码', '可以导入项目编码表（.xls / .xlsx），或手动新增单个项目。',
-        `<button class="btn primary" type="button" data-act="empty-import">${ico('upload')}导入项目编码表</button>`, 'folder');
+        canAdd ? `<button class="btn primary" type="button" data-act="empty-import">${ico('upload')}导入项目编码表</button>` : '', 'folder');
     } else {
       table =
         `<div class="table-wrap"><table class="tbl">` +
@@ -115,7 +121,7 @@
           `<td class="center nowrap">${esc(p.invoice_tax_rate) || '<span class="num-zero">—</span>'}</td>` +
           `<td class="nowrap small">${esc(p.manager) || '<span class="num-zero">—</span>'}</td>` +
           `<td class="nowrap small mono">${esc(p.archive_no) || '<span class="num-zero">—</span>'}</td>` +
-          `<td class="ops"><button class="btn link" type="button" data-contract="${p.id}">合同${p.attachment_count ? `(${p.attachment_count})` : ''}</button><button class="btn link" type="button" data-edit="${p.id}">编辑</button><button class="btn link danger" type="button" data-del="${p.id}">删除</button></td>` +
+          `<td class="ops"><button class="btn link" type="button" data-contract="${p.id}">合同${p.attachment_count ? `(${p.attachment_count})` : ''}</button>${canEdit ? `<button class="btn link" type="button" data-edit="${p.id}">编辑</button>` : ''}${canDelete ? `<button class="btn link danger" type="button" data-del="${p.id}">删除</button>` : ''}</td>` +
           `</tr>`
         ).join('') +
         `</tbody></table></div>` + App.pagerHtml(pg);
@@ -141,6 +147,8 @@
         ownerId: p.id,
         title: '合同扫描件 · 项目编码库',
         subtitle: `${p.code || ''}${p.name ? ' · ' + p.name : ''}`,
+        canUpload: canAdd,
+        canDelete: canDelete,
         onChange: () => { if (container.isConnected) loadProjects(container, false); },
       });
     }));
@@ -217,6 +225,7 @@
 
   function openProjectImport(container) {
     let parsed = null;
+    const canOverwrite = App.canEdit('projects');
     const m = openModal({
       title: '导入项目编码表',
       size: 'xl',
@@ -261,8 +270,11 @@
       html +=
         `<div class="row mb-12" style="align-items:center;gap:18px">` +
         `<div class="field" style="flex:0 0 auto"><label>遇到相同项目编码时</label><div class="row" style="height:34px">` +
-        `<label class="check-line"><input type="radio" name="pj-mode" value="upsert" checked> 覆盖更新已有项目</label>` +
-        `<label class="check-line" style="margin-left:14px"><input type="radio" name="pj-mode" value="skip"> 跳过，保留已有项目</label>` +
+        (canOverwrite
+          ? `<label class="check-line"><input type="radio" name="pj-mode" value="upsert" checked> 覆盖更新已有项目</label>` +
+            `<label class="check-line" style="margin-left:14px"><input type="radio" name="pj-mode" value="skip"> 跳过，保留已有项目</label>`
+          : `<label class="check-line"><input type="radio" name="pj-mode" value="skip" checked> 跳过，保留已有项目</label>` +
+            `<span class="small muted" style="margin-left:12px">当前账号为「只新增不可删除」权限，不能覆盖已有项目。</span>`) +
         `</div></div></div>`;
       html += `<div class="preview-cap"><span>预览（最多显示 40 个，共 ${rows.length} 个）</span></div>`;
       html +=
@@ -280,7 +292,7 @@
       const btn = m.foot.querySelector('[data-commit]');
       btn.addEventListener('click', async () => {
         if (btn.disabled) return;
-        const mode = (step.querySelector('input[name="pj-mode"]:checked') || {}).value || 'upsert';
+        const mode = (step.querySelector('input[name="pj-mode"]:checked') || {}).value || (canOverwrite ? 'upsert' : 'skip');
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner sm"></span>正在导入…';
         try {
@@ -346,6 +358,7 @@
   function paintInvoices(container) {
     const f = inv.filters;
     const isOut = inv.kind === 'out';
+    const canAdd = App.canAdd('invoices');
     let extra = '';
     if (isOut) {
       extra +=
@@ -359,9 +372,9 @@
       `<div><div class="page-title"><span class="num-tag">04</span>发票查询统计</div>` +
       `<div class="page-desc">导入进项成本发票与销售发票，支持 PDF 电子发票自动识别、税务局导出 Excel（全量发票查询导出结果）与原有发票台账 Excel 导入。销售发票可勾选项目编码自动带出工程名称、勾选有无合同；销售发票列表不显示已收金额与收款状态；回款流水对应到<b>项目</b>、不再对应到单张发票，项目回款情况请到“项目回款统计”查看与维护（详情抽屉只读展示所属项目的回款记录）。</div></div>` +
       `<div class="page-actions">` +
-      `<button class="btn" type="button" data-act="pdf">${ico('receipt')}识别发票 PDF</button>` +
-      `<button class="btn" type="button" data-act="excel">${ico('upload')}导入发票 Excel</button>` +
-      `<button class="btn primary" type="button" data-act="new">${ico('plus')}手工新增</button>` +
+      (canAdd ? `<button class="btn" type="button" data-act="pdf">${ico('receipt')}识别发票 PDF</button>` : '') +
+      (canAdd ? `<button class="btn" type="button" data-act="excel">${ico('upload')}导入发票 Excel</button>` : '') +
+      (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}手工新增</button>` : '') +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +
       `</div></div>` +
       `<div class="tabs" id="inv-tabs">` +
@@ -385,9 +398,12 @@
       App.pagerReset('inv-out'); App.pagerReset('inv-in');
       loadInvoices(container, true);
     }));
-    container.querySelector('[data-act="pdf"]').addEventListener('click', () => openPdfModal(container, inv.kind));
-    container.querySelector('[data-act="excel"]').addEventListener('click', () => openExcelModal(container, inv.kind));
-    container.querySelector('[data-act="new"]').addEventListener('click', () => {
+    const bPdf = container.querySelector('[data-act="pdf"]');
+    if (bPdf) bPdf.addEventListener('click', () => openPdfModal(container, inv.kind));
+    const bExcel = container.querySelector('[data-act="excel"]');
+    if (bExcel) bExcel.addEventListener('click', () => openExcelModal(container, inv.kind));
+    const bNew = container.querySelector('[data-act="new"]');
+    if (bNew) bNew.addEventListener('click', () => {
       if (inv.kind === 'out') invoiceOutModal(container, null);
       else invoiceInModal(container, null);
     });
@@ -425,6 +441,9 @@
     const rows = res.invoices || [];
     const s = res.summary || {};
     const isOut = res.kind === 'out';
+    const canAdd = App.canAdd('invoices');
+    const canEdit = App.canEdit('invoices');
+    const canDelete = App.canDelete('invoices');
     const pgKey = isOut ? 'inv-out' : 'inv-in';
     const pg = App.paginate(pgKey, rows);
     const pageRows = pg.rows;
@@ -451,14 +470,14 @@
 
     if (!rows.length) {
       table = emptyHtml('暂无发票记录', isOut ? '可以点击“识别发票 PDF”批量识别电子发票入库，也可以导入税务局导出的 Excel 或原有发票台账 Excel，或手工新增一张销售发票。' : '可以点击“识别发票 PDF”批量识别进项电子发票入库，也可以导入税务局导出的 Excel 或原有发票台账 Excel，或手工新增一张进项成本发票。',
-        `<button class="btn primary" type="button" data-act="empty-pdf">${ico('receipt')}识别发票 PDF</button><button class="btn" type="button" data-act="empty-excel" style="margin-left:8px">${ico('upload')}导入发票 Excel</button>`, 'receipt');
+        canAdd ? `<button class="btn primary" type="button" data-act="empty-pdf">${ico('receipt')}识别发票 PDF</button><button class="btn" type="button" data-act="empty-excel" style="margin-left:8px">${ico('upload')}导入发票 Excel</button>` : '', 'receipt');
     } else if (isOut) {
       table =
         `<div class="table-wrap"><table class="tbl">` +
-        `<thead><tr><th class="center" style="width:34px"><input type="checkbox" data-check-all title="全选本页"></th><th>开票日期</th><th>种类</th><th>发票号码</th><th>购买方单位名称</th><th>开票内容</th><th class="num">开票金额</th><th class="num">税率</th><th class="num">税额</th><th>工程编号</th><th>工程名称</th><th class="center">合同</th><th class="right">操作</th></tr></thead><tbody>` +
+        `<thead><tr>${canDelete ? '<th class="center" style="width:34px"><input type="checkbox" data-check-all title="全选本页"></th>' : ''}<th>开票日期</th><th>种类</th><th>发票号码</th><th>购买方单位名称</th><th>开票内容</th><th class="num">开票金额</th><th class="num">税率</th><th class="num">税额</th><th>工程编号</th><th>工程名称</th><th class="center">合同</th><th class="right">操作</th></tr></thead><tbody>` +
         pageRows.map((r) =>
           `<tr data-iid="${r.id}">` +
-          `<td class="center"><input type="checkbox" data-sel="${r.id}" ${inv.sel.has(r.id) ? 'checked' : ''} title="勾选后可批量删除"></td>` +
+          (canDelete ? `<td class="center"><input type="checkbox" data-sel="${r.id}" ${inv.sel.has(r.id) ? 'checked' : ''} title="勾选后可批量删除"></td>` : '') +
           `<td class="mono nowrap">${esc(r.date)}</td>` +
           `<td class="nowrap"><span class="badge ${String(r.invoice_kind || '').indexOf('专') >= 0 ? 'gold' : 'outline'}">${esc(r.invoice_kind || '—')}</span></td>` +
           `<td class="mono nowrap"><button class="btn link mono" type="button" data-open="${r.id}" title="点击查看详情与收款">${esc(r.invoice_no)}</button></td>` +
@@ -470,17 +489,17 @@
           `<td class="nowrap">${r.project_code ? `<span class="badge blue mono">${esc(r.project_code)}</span>` : '<span class="num-zero">未分配</span>'}</td>` +
           `<td class="wrap small">${esc(r.project_name) || '<span class="num-zero">—</span>'}</td>` +
           `<td class="center">${r.has_contract ? '<span class="badge green">有</span>' : '<span class="badge outline">无</span>'}</td>` +
-          `<td class="ops"><button class="btn link" type="button" data-open="${r.id}">详情</button><button class="btn link" type="button" data-edit="${r.id}">编辑</button><button class="btn link danger" type="button" data-del="${r.id}">删除</button></td>` +
+          `<td class="ops"><button class="btn link" type="button" data-open="${r.id}">详情</button>${canEdit ? `<button class="btn link" type="button" data-edit="${r.id}">编辑</button>` : ''}${canDelete ? `<button class="btn link danger" type="button" data-del="${r.id}">删除</button>` : ''}</td>` +
           `</tr>`
         ).join('') +
         `</tbody></table></div>` + App.pagerHtml(pg);
     } else {
       table =
         `<div class="table-wrap"><table class="tbl">` +
-        `<thead><tr><th class="center" style="width:34px"><input type="checkbox" data-check-all title="全选本页"></th><th>开票日期</th><th>销售方单位名称</th><th>发票类型</th><th>发票号码</th><th class="num">价税合计金额</th><th class="num">不含税金额</th><th class="num">税率</th><th class="num">税额</th><th>开票内容</th><th class="right">操作</th></tr></thead><tbody>` +
+        `<thead><tr>${canDelete ? '<th class="center" style="width:34px"><input type="checkbox" data-check-all title="全选本页"></th>' : ''}<th>开票日期</th><th>销售方单位名称</th><th>发票类型</th><th>发票号码</th><th class="num">价税合计金额</th><th class="num">不含税金额</th><th class="num">税率</th><th class="num">税额</th><th>开票内容</th><th class="right">操作</th></tr></thead><tbody>` +
         pageRows.map((r) =>
           `<tr data-iid="${r.id}">` +
-          `<td class="center"><input type="checkbox" data-sel="${r.id}" ${inv.sel.has(r.id) ? 'checked' : ''} title="勾选后可批量删除"></td>` +
+          (canDelete ? `<td class="center"><input type="checkbox" data-sel="${r.id}" ${inv.sel.has(r.id) ? 'checked' : ''} title="勾选后可批量删除"></td>` : '') +
           `<td class="mono nowrap">${esc(r.date)}</td>` +
           `<td class="wrap"><span class="strong" style="font-weight:600">${esc(r.seller)}</span></td>` +
           `<td class="nowrap"><span class="badge ${String(r.invoice_type || '').indexOf('专用') >= 0 ? 'gold' : 'outline'}">${esc(r.invoice_type || '—')}</span></td>` +
@@ -490,13 +509,13 @@
           `<td class="num">${rateText(r.tax_rate)}</td>` +
           `<td class="num">${fmtNum(r.tax_amount)}</td>` +
           `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.content)}">${esc(r.content) || '—'}</div></td>` +
-          `<td class="ops"><button class="btn link" type="button" data-edit="${r.id}">编辑</button><button class="btn link danger" type="button" data-del="${r.id}">删除</button></td>` +
+          `<td class="ops">${canEdit || canDelete ? `${canEdit ? `<button class="btn link" type="button" data-edit="${r.id}">编辑</button>` : ''}${canDelete ? `<button class="btn link danger" type="button" data-del="${r.id}">删除</button>` : ''}` : '<span class="muted small">—</span>'}</td>` +
           `</tr>`
         ).join('') +
         `</tbody></table></div>` + App.pagerHtml(pg);
     }
 
-    const bulkBar = rows.length
+    const bulkBar = rows.length && canDelete
       ? `<div class="row between mb-8" data-bulk-bar style="gap:12px;flex-wrap:wrap">` +
         `<div class="small muted">已选 <b data-sel-count style="color:var(--brand)">0</b> 张${isOut ? '销售发票' : '进项发票'}，勾选多张后可在右侧批量删除</div>` +
         `<button class="btn sm danger" type="button" data-bulk-del disabled>${ico('trash')}批量删除所选<span data-bulk-n></span></button>` +
@@ -1109,9 +1128,10 @@
 
   // ---------------------------------------------------------------- 销售发票详情抽屉（项目归属 + 项目回款只读）
   function openInvoiceDrawer(container, iid) {
+    const canEdit = App.canEdit('invoices');
     const dr = openDrawer({
       title: '销售发票详情', sub: '', wide: true, html: loadingHtml('正在加载发票详情…'),
-      foot: `<button class="btn" type="button" data-close>关闭</button><button class="btn soft" type="button" data-edit-inv>${ico('edit')}编辑发票信息</button>`,
+      foot: `<button class="btn" type="button" data-close>关闭</button>` + (canEdit ? `<button class="btn soft" type="button" data-edit-inv>${ico('edit')}编辑发票信息</button>` : ''),
     });
     let detail = null;
 
@@ -1154,10 +1174,10 @@
       html +=
         `<div class="mini-title"><span>项目归属</span><span class="line"></span><span class="small muted">勾选项目编码自动带出工程名称</span></div>` +
         `<div class="row" style="align-items:flex-end;gap:10px">` +
-        `<div class="field" style="flex:1 1 200px"><label>项目编码</label><select class="select" data-d="project_code" data-combo>${projectSelectHtml(invv.project_code || '')}</select></div>` +
-        `<div class="field" style="flex:1 1 200px"><label>工程名称</label><input class="input" data-d="project_name" value="${esc(invv.project_name || '')}" placeholder="选择项目编码后自动带出"></div>` +
-        `<label class="check-line" style="height:34px"><input type="checkbox" data-d="has_contract" ${invv.has_contract ? 'checked' : ''}> 有无合同</label>` +
-        `<button class="btn primary" type="button" data-save-proj>保存项目归属</button>` +
+        `<div class="field" style="flex:1 1 200px"><label>项目编码</label><select class="select" data-d="project_code" data-combo ${canEdit ? '' : 'disabled'}>${projectSelectHtml(invv.project_code || '')}</select></div>` +
+        `<div class="field" style="flex:1 1 200px"><label>工程名称</label><input class="input" data-d="project_name" value="${esc(invv.project_name || '')}" placeholder="选择项目编码后自动带出" ${canEdit ? '' : 'disabled'}></div>` +
+        `<label class="check-line" style="height:34px"><input type="checkbox" data-d="has_contract" ${invv.has_contract ? 'checked' : ''} ${canEdit ? '' : 'disabled'}> 有无合同</label>` +
+        (canEdit ? `<button class="btn primary" type="button" data-save-proj>保存项目归属</button>` : '<span class="small muted">当前账号不能修改已有发票</span>') +
         `</div>`;
 
       // 项目回款（只读）
@@ -1199,7 +1219,8 @@
         const p = inv.projects.find((x) => x.code === projSel.value);
         projNameInput.value = p ? p.name : '';
       });
-      dr.body.querySelector('[data-save-proj]').addEventListener('click', async (e) => {
+      const saveProj = dr.body.querySelector('[data-save-proj]');
+      if (saveProj) saveProj.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;
         try {
@@ -1211,7 +1232,8 @@
       });
     }
 
-    dr.foot.querySelector('[data-edit-inv]').addEventListener('click', () => {
+    const editInvBtn = dr.foot.querySelector('[data-edit-inv]');
+    if (editInvBtn) editInvBtn.addEventListener('click', () => {
       if (!detail) return;
       const rec = Object.assign({}, detail.invoice);
       invoiceOutModal(container, rec, async () => { await loadDetail(); });

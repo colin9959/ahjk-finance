@@ -71,6 +71,10 @@
   function paint(container) {
     const f = state.filters;
     const accounts = App.state.accounts;
+    const canAdd = App.canAdd('ledger');
+    const canEdit = App.canEdit('ledger');
+    const canDelete = App.canDelete('ledger');
+    const isAdmin = App.isAdmin();
     const totalBal = accounts.reduce((s, a) => s + Number(a.current_balance || 0), 0);
     const totalCnt = accounts.reduce((s, a) => s + Number(a.tx_count || 0), 0);
     const accTabs =
@@ -85,10 +89,12 @@
         `<span class="acc-name"><span class="bk"></span>${esc(a.bank_name)}${a.account_name ? ' · ' + esc(a.account_name) : ''}</span>` +
         `<span class="acc-bal">¥${fmtNum(a.current_balance)}</span>` +
         `<span class="acc-meta">${esc(a.masked_no || '未填写账号')} · ${a.tx_count} 笔</span>` +
-        `<button class="acc-edit" type="button" title="编辑账户" data-acc-edit="${a.id}">${ico('edit')}</button>` +
+        (isAdmin
+          ? `<button class="acc-edit" type="button" title="编辑账户" data-acc-edit="${a.id}">${ico('edit')}</button>`
+          : `<span class="acc-edit" style="visibility:hidden"></span>`) +
         `</div>`
       ).join('') +
-      `<button class="acc-tab add" type="button" data-act="new-account">${ico('plus')}新增账户</button>` +
+      (isAdmin ? `<button class="acc-tab add" type="button" data-act="new-account">${ico('plus')}新增账户</button>` : '') +
       `</div>`;
 
     container.innerHTML =
@@ -97,9 +103,9 @@
       `<div class="page-desc">每个银行账户独立建账。支持导入中行、建行、徽商银行等下载的流水表格并自动识别归类；已导入流水可删除（需两次确认）；也可导入已有日常流水表，遇到日期、交易方、金额相同的记录会提示覆盖或跳过。可按<b>交易方名称</b>模糊查询某个对方单位的全部流水（支持下拉选择已有交易方），导出 Excel 会带上当前筛选条件。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn ghost" type="button" data-act="batches">${ico('clock')}导入记录</button>` +
-      `<button class="btn" type="button" data-act="import-daily">${ico('file')}导入已有流水表</button>` +
-      `<button class="btn" type="button" data-act="import-bank">${ico('upload')}导入银行流水</button>` +
-      `<button class="btn primary" type="button" data-act="new-tx">${ico('plus')}新增流水</button>` +
+      (canAdd ? `<button class="btn" type="button" data-act="import-daily">${ico('file')}导入已有流水表</button>` : '') +
+      (canAdd ? `<button class="btn" type="button" data-act="import-bank">${ico('upload')}导入银行流水</button>` : '') +
+      (canAdd ? `<button class="btn primary" type="button" data-act="new-tx">${ico('plus')}新增流水</button>` : '') +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +
       `</div></div>` +
       accTabs +
@@ -132,11 +138,15 @@
         load(container, { full: true });
       });
     });
-    container.querySelector('[data-act="new-account"]').addEventListener('click', () => openAccountModal(container, null));
-    container.querySelector('[data-act="new-tx"]').addEventListener('click', () => openTxModal(container, null));
+    const bNewAcc = container.querySelector('[data-act="new-account"]');
+    if (bNewAcc) bNewAcc.addEventListener('click', () => openAccountModal(container, null));
+    const bNewTx = container.querySelector('[data-act="new-tx"]');
+    if (bNewTx) bNewTx.addEventListener('click', () => openTxModal(container, null));
     container.querySelector('[data-act="export"]').addEventListener('click', exportFlows);
-    container.querySelector('[data-act="import-bank"]').addEventListener('click', () => openImportBank(container));
-    container.querySelector('[data-act="import-daily"]').addEventListener('click', () => openImportDaily(container));
+    const bImpBank = container.querySelector('[data-act="import-bank"]');
+    if (bImpBank) bImpBank.addEventListener('click', () => openImportBank(container));
+    const bImpDaily = container.querySelector('[data-act="import-daily"]');
+    if (bImpDaily) bImpDaily.addEventListener('click', () => openImportDaily(container));
     container.querySelector('[data-act="batches"]').addEventListener('click', () => openBatches(container));
 
     // 筛选
@@ -202,31 +212,41 @@
       ? noticeHtml('info', `当前按交易方 <b>${esc(party)}</b> 查询：共 <b>${rows.length}</b> 笔流水，收入 <b>¥${fmtNum(s.income)}</b> · 支出 <b>¥${fmtNum(s.expense)}</b>。` +
           `<button class="btn xs soft" type="button" data-clear-party style="margin-left:8px">查看全部交易方</button>`)
       : '';
+    const canAdd = App.canAdd('ledger');
+    const canEdit = App.canEdit('ledger');
+    const canDelete = App.canDelete('ledger');
+    const canSelect = canEdit || canDelete;
     const sel = state.selected;
-    const selBar =
+    const selBar = !canSelect ? '' :
       `<div class="sel-bar ${sel.size ? 'show' : ''}" id="sel-bar">` +
       `<span class="sel-count">已选 <b id="sel-num">${sel.size}</b> 条</span>` +
       `<span class="spacer"></span>` +
-      `<select class="select" data-sel="bulk-type" style="width:168px">${typeOptions('', { emptyLabel: '批量设置类型…', activeOnly: true })}</select>` +
-      `<button class="btn sm danger" type="button" data-act="bulk-delete">${ico('trash')}删除所选</button>` +
+      (canEdit ? `<select class="select" data-sel="bulk-type" style="width:168px">${typeOptions('', { emptyLabel: '批量设置类型…', activeOnly: true })}</select>` : '') +
+      (canDelete ? `<button class="btn sm danger" type="button" data-act="bulk-delete">${ico('trash')}删除所选</button>` : '') +
       `<button class="btn sm" type="button" data-act="clear-sel">取消选择</button>` +
       `</div>`;
 
     const showAcc = !single;
+    const rowOps = (r) => {
+      const btns = [];
+      if (canEdit) btns.push(`<button class="btn link" type="button" data-edit="${r.id}">编辑</button>`);
+      if (canDelete) btns.push(`<button class="btn link danger" type="button" data-del="${r.id}">删除</button>`);
+      return btns.length ? btns.join('') : '<span class="muted small">—</span>';
+    };
     let tableHtml;
     if (!rows.length) {
       const hasAny = App.state.accounts.some((a) => a.tx_count > 0);
       tableHtml = emptyHtml(
         hasAny ? '当前筛选条件下没有流水' : '还没有流水记录',
-        hasAny ? '可以调整日期区间、费用类型、交易方名称或关键字后再试。' : '可以导入银行下载的流水表格，或直接新增一笔流水开始记账。',
-        `<button class="btn primary" type="button" data-act="empty-import">${ico('upload')}导入银行流水</button>`,
+        hasAny ? '可以调整日期区间、费用类型、交易方名称或关键字后再试。' : (canAdd ? '可以导入银行下载的流水表格，或直接新增一笔流水开始记账。' : '当前账号没有新增或导入流水的权限。'),
+        canAdd ? `<button class="btn primary" type="button" data-act="empty-import">${ico('upload')}导入银行流水</button>` : '',
         'ledger'
       );
     } else {
       tableHtml =
         `<div class="table-wrap"><table class="tbl" id="tx-table">` +
         `<thead><tr>` +
-        `<th class="w-chk"><input type="checkbox" id="chk-all" aria-label="全选本页" title="全选本页"></th>` +
+        (canSelect ? `<th class="w-chk"><input type="checkbox" id="chk-all" aria-label="全选本页" title="全选本页"></th>` : '') +
         `<th class="w-idx">序号</th>` +
         (showAcc ? `<th>所属账户</th>` : '') +
         `<th>日期</th><th>交易方名称</th><th class="num">收入</th><th class="num">支出</th><th class="num">余额</th><th>明细</th><th>类型</th><th class="right">操作</th>` +
@@ -235,7 +255,7 @@
           const a = App.account(r.account_id);
           return (
             `<tr data-id="${r.id}" class="${sel.has(r.id) ? 'sel' : ''}">` +
-            `<td class="w-chk"><input type="checkbox" data-chk="${r.id}" ${sel.has(r.id) ? 'checked' : ''}></td>` +
+            (canSelect ? `<td class="w-chk"><input type="checkbox" data-chk="${r.id}" ${sel.has(r.id) ? 'checked' : ''}></td>` : '') +
             `<td class="num dim">${pg.start + i + 1}</td>` +
             (showAcc ? `<td class="nowrap"><span class="badge outline">${esc(accShort(a))}</span></td>` : '') +
             `<td class="mono nowrap">${esc(r.date)}</td>` +
@@ -245,7 +265,7 @@
             `<td class="num ${Number(r.balance) < 0 ? 'expense' : ''}">${fmtNum(r.balance)}</td>` +
             `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.detail)}">${esc(r.detail) || '—'}</div></td>` +
             `<td class="nowrap">${typeBadge(r.type)}</td>` +
-            `<td class="ops"><button class="btn link" type="button" data-edit="${r.id}">编辑</button><button class="btn link danger" type="button" data-del="${r.id}">删除</button></td>` +
+            `<td class="ops">${rowOps(r)}</td>` +
             `</tr>`
           );
         }).join('') +
@@ -496,6 +516,7 @@
         dr.setBody(emptyHtml('暂无导入记录', '通过“导入银行流水”或“导入已有流水表”导入后，会在这里留下批次记录，可整批删除。', '', 'clock'));
         return;
       }
+      const canDelBatch = App.canDelete('ledger');
       dr.setBody(
         `<div class="mini-table"><div class="table-wrap"><table class="tbl">` +
         `<thead><tr><th>导入时间</th><th>来源</th><th>文件 / 账户</th><th class="num">条数</th><th class="right">操作</th></tr></thead><tbody>` +
@@ -505,11 +526,13 @@
           `<td><span class="badge ${b.source_type === 'bank' ? 'blue' : 'green'}">${b.source_type === 'bank' ? '银行流水' : '已有流水表'}</span></td>` +
           `<td class="wrap small"><div class="strong">${esc(b.filename || '—')}</div><div class="muted">${esc(b.bank_name || '')}${b.bank_name && b.account_name ? ' · ' : ''}${esc(b.account_name || '')}</div></td>` +
           `<td class="num">${b.row_count}</td>` +
-          `<td class="ops"><button class="btn link danger" type="button" data-bdel="${b.id}">整批删除</button></td>` +
+          `<td class="ops">${canDelBatch ? `<button class="btn link danger" type="button" data-bdel="${b.id}">整批删除</button>` : '<span class="muted small">—</span>'}</td>` +
           `</tr>`
         ).join('') +
         `</tbody></table></div></div>` +
-        noticeHtml('info', '整批删除会移除该次导入写入的全部流水（已覆盖的旧记录归属也会随之清除），并自动重算账户余额；需要两次确认。'));
+        noticeHtml('info', canDelBatch
+          ? '整批删除会移除该次导入写入的全部流水（已覆盖的旧记录归属也会随之清除），并自动重算账户余额；需要两次确认。'
+          : '当前账号没有删除权限，仅可查看导入批次记录。'));
       dr.body.querySelectorAll('[data-bdel]').forEach((btn) => btn.addEventListener('click', () => {
         const b = list.find((x) => x.id === Number(btn.dataset.bdel));
         doubleConfirmDelete({
@@ -772,8 +795,11 @@
       }
       if (res.code === 'conflicts') {
         const list = res.conflicts || [];
+        const canOverwrite = App.canEdit('ledger');
         conflictBox.innerHTML =
-          noticeHtml('warn', `发现 <b>${res.conflict_count}</b> 条日期、交易方、金额都相同的已有流水，请选择 <b>覆盖已有记录</b>（用导入表里的明细 / 类型更新旧记录）或 <b>跳过相同记录</b>（保留旧记录）。`) +
+          noticeHtml('warn', `发现 <b>${res.conflict_count}</b> 条日期、交易方、金额都相同的已有流水，请选择 ` +
+            (canOverwrite ? '<b>覆盖已有记录</b>（用导入表里的明细 / 类型更新旧记录）或 ' : '') +
+            `<b>跳过相同记录</b>（保留旧记录）。` + (canOverwrite ? '' : '当前账号为「只新增不可删除」权限，不能覆盖已有记录。')) +
           `<div class="conflict-list mb-12">` + list.map((c) =>
             `<div><span><b>${esc(c.date)}</b> · ${esc(c.counterparty)}</span><span class="money">${c.income ? '收 ' + fmtNum(c.income) : '支 ' + fmtNum(c.expense)}</span></div>`
           ).join('') + (res.conflict_count > list.length ? `<div class="muted">…… 另有 ${res.conflict_count - list.length} 条</div>` : '') + `</div>`;
@@ -781,7 +807,7 @@
         m.setFoot(
           `<button class="btn" type="button" data-close>取消</button>` +
           `<button class="btn" type="button" data-policy="skip">${ico('check')}跳过相同记录</button>` +
-          `<button class="btn danger-solid" type="button" data-policy="overwrite">${ico('refresh')}覆盖已有记录</button>`
+          (canOverwrite ? `<button class="btn danger-solid" type="button" data-policy="overwrite">${ico('refresh')}覆盖已有记录</button>` : '')
         );
         m.foot.querySelectorAll('[data-policy]').forEach((b) => b.addEventListener('click', () => doCommit(b.dataset.policy)));
         return;

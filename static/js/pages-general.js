@@ -34,7 +34,7 @@
       `<div><div class="page-title"><span class="num-tag">综合部</span>仓管台账</div>` +
       `<div class="page-desc">参数表、入库记录、出库记录、库存统计四个小模块；支持导入现有《仓库台账》Excel 格式，项目编码采用公司项目编码库。出库记录支持按<b>项目编码</b>查询与导出；所有数据支持勾选后两遍确认批量删除。</div></div>` +
       `<div class="page-actions">` +
-      `<button class="btn soft" type="button" data-wh-act="import">${ico('upload')}导入现有台账</button>` +
+      (App.canEdit('warehouse') ? `<button class="btn soft" type="button" data-wh-act="import">${ico('upload')}导入现有台账</button>` : '') +
       `<button class="btn gold" type="button" data-wh-act="export">${ico('download')}导出当前表</button>` +
       `</div></div>` +
       `<div class="tabs" id="wh-tabs">` +
@@ -59,7 +59,8 @@
       pagerReset('wh-' + k);
       loadWh(container);
     }));
-    container.querySelector('[data-wh-act="import"]').addEventListener('click', () => openWarehouseImport(container));
+    const whImpBtn = container.querySelector('[data-wh-act="import"]');
+    if (whImpBtn) whImpBtn.addEventListener('click', () => openWarehouseImport(container));
     container.querySelector('[data-wh-act="export"]').addEventListener('click', () => exportWhCurrent());
     await loadWh(container);
   }
@@ -121,7 +122,7 @@
       fields += `<div class="field"><label>项目编码</label><input class="input mono" data-wh="project" value="${esc(W.project_code)}" placeholder="输入项目编码，模糊查询" maxlength="60" autocomplete="off" style="width:190px"></div>`;
     }
     fields += `<div class="field grow"><label>关键字</label><input class="input" data-wh="q" value="${esc(W.q)}" placeholder="仓库编码 / 资产名称 / 品牌 / 规格 / 备注" autocomplete="off"></div>`;
-    const addBtn = tab === 'stats' ? '' : `<button class="btn primary" type="button" data-wh-act="new">${ico('plus')}新增${WH_LABEL[tab]}</button>`;
+    const addBtn = (tab === 'stats' || !App.canAdd('warehouse')) ? '' : `<button class="btn primary" type="button" data-wh-act="new">${ico('plus')}新增${WH_LABEL[tab]}</button>`;
     return (
       `<div class="toolbar">` + fields +
       `<button class="btn soft" type="button" data-wh-act="query">${ico('search')}查询</button>` +
@@ -146,6 +147,13 @@
     if (!host || !W.data) return;
     const tab = W.tab;
     const rows = W.data.items || [];
+    const canEdit = App.canEdit('warehouse');
+    const canDelete = App.canDelete('warehouse');
+    const rowOps = (id) => {
+      const btns = (canEdit ? `<button class="btn link" type="button" data-wh-edit="${id}">编辑</button>` : '') +
+        (canDelete ? `<button class="btn link danger" type="button" data-wh-del="${id}">删除</button>` : '');
+      return `<td class="ops">${btns || '<span class="muted small">—</span>'}</td>`;
+    };
     const pg = paginate('wh-' + tab, rows);
     let tableHtml = '';
 
@@ -192,13 +200,13 @@
           '', tab === 'items' ? 'layers' : 'ledger'
         );
       } else {
-        const chkAll = `<th class="w-chk"><input type="checkbox" data-wh-chkall aria-label="全选本页" title="全选本页"></th>`;
+        const chkAll = canDelete ? `<th class="w-chk"><input type="checkbox" data-wh-chkall aria-label="全选本页" title="全选本页"></th>` : '';
         let thead = '', body = '';
         if (tab === 'items') {
           thead = chkAll + `<th class="w-idx">序号</th><th>仓库编码</th><th>所属部门</th><th>四级编码</th><th>四级名称</th><th>资产名称</th><th>品牌</th><th>规格型号</th><th>资产类别</th><th>单位</th><th class="num">采购数量</th><th class="num">单价</th><th>收货日期</th><th class="num">期初库存</th><th class="num">最低库存</th><th>货架编码</th><th class="right">操作</th>`;
           body = pg.rows.map((r, i) =>
             `<tr data-wh-row="${r.id}" class="${W.selected.has(r.id) ? 'sel' : ''}">` +
-            `<td class="w-chk"><input type="checkbox" data-wh-chk="${r.id}" ${W.selected.has(r.id) ? 'checked' : ''}></td>` +
+            (canDelete ? `<td class="w-chk"><input type="checkbox" data-wh-chk="${r.id}" ${W.selected.has(r.id) ? 'checked' : ''}></td>` : '') +
             `<td class="num dim">${pg.start + i + 1}</td>` +
             `<td class="mono"><span class="strong" style="font-weight:600">${esc(r.wh_code)}</span></td>` +
             `<td>${esc(r.dept) || '—'}</td><td class="mono small">${esc(r.l4_code) || '—'}</td>` +
@@ -209,28 +217,28 @@
             `<td class="mono small">${esc(r.receive_date) || '—'}</td>` +
             `<td class="num">${fmtNum(r.opening_stock)}</td><td class="num">${fmtNum(r.min_stock)}</td>` +
             `<td class="small">${esc(r.shelf) || '—'}</td>` +
-            `<td class="ops"><button class="btn link" type="button" data-wh-edit="${r.id}">编辑</button><button class="btn link danger" type="button" data-wh-del="${r.id}">删除</button></td>` +
+            rowOps(r.id) +
             `</tr>`
           ).join('');
         } else if (tab === 'inbound') {
           thead = chkAll + `<th class="w-idx">序号</th><th>入库日期</th><th>仓库编码</th><th class="num">数量</th><th>资产名称</th><th>品牌</th><th>规格型号</th><th>单位</th><th class="num">单价</th><th class="num">总价</th><th>来源</th><th>备注</th><th class="right">操作</th>`;
           body = pg.rows.map((r, i) =>
             `<tr data-wh-row="${r.id}" class="${W.selected.has(r.id) ? 'sel' : ''}">` +
-            `<td class="w-chk"><input type="checkbox" data-wh-chk="${r.id}" ${W.selected.has(r.id) ? 'checked' : ''}></td>` +
+            (canDelete ? `<td class="w-chk"><input type="checkbox" data-wh-chk="${r.id}" ${W.selected.has(r.id) ? 'checked' : ''}></td>` : '') +
             `<td class="num dim">${pg.start + i + 1}</td><td class="mono nowrap">${esc(r.date)}</td>` +
             `<td class="mono">${esc(r.wh_code)}</td><td class="num">${fmtNum(r.qty)}</td>` +
             `<td class="wrap">${esc(r.asset_name) || '—'}</td><td>${esc(r.brand) || '—'}</td>` +
             `<td class="small">${esc(r.spec) || '—'}</td><td>${esc(r.unit) || '—'}</td>` +
             `<td class="num">${fmtNum(r.price)}</td><td class="num">${fmtNum(r.total)}</td>` +
             `<td class="small">${esc(r.source) || '—'}</td><td class="small muted">${esc(r.remark) || '—'}</td>` +
-            `<td class="ops"><button class="btn link" type="button" data-wh-edit="${r.id}">编辑</button><button class="btn link danger" type="button" data-wh-del="${r.id}">删除</button></td>` +
+            rowOps(r.id) +
             `</tr>`
           ).join('');
         } else {
           thead = chkAll + `<th class="w-idx">序号</th><th>出库日期</th><th>仓库编码</th><th class="num">数量</th><th>领料人</th><th>资产名称</th><th>品牌</th><th>规格型号</th><th>单位</th><th class="num">单价</th><th class="num">总价</th><th>项目编码</th><th>项目名称</th><th>出库原因</th><th>备注</th><th class="right">操作</th>`;
           body = pg.rows.map((r, i) =>
             `<tr data-wh-row="${r.id}" class="${W.selected.has(r.id) ? 'sel' : ''}">` +
-            `<td class="w-chk"><input type="checkbox" data-wh-chk="${r.id}" ${W.selected.has(r.id) ? 'checked' : ''}></td>` +
+            (canDelete ? `<td class="w-chk"><input type="checkbox" data-wh-chk="${r.id}" ${W.selected.has(r.id) ? 'checked' : ''}></td>` : '') +
             `<td class="num dim">${pg.start + i + 1}</td><td class="mono nowrap">${esc(r.date)}</td>` +
             `<td class="mono">${esc(r.wh_code)}</td><td class="num">${fmtNum(r.qty)}</td>` +
             `<td>${esc(r.picker) || '—'}</td><td class="wrap">${esc(r.asset_name) || '—'}</td>` +
@@ -238,13 +246,13 @@
             `<td class="num">${fmtNum(r.price)}</td><td class="num">${fmtNum(r.total)}</td>` +
             `<td class="mono">${esc(r.project_code) || '—'}</td><td class="small wrap">${esc(r.project_name) || '—'}</td>` +
             `<td class="small">${esc(r.reason) || '—'}</td><td class="small muted">${esc(r.remark) || '—'}</td>` +
-            `<td class="ops"><button class="btn link" type="button" data-wh-edit="${r.id}">编辑</button><button class="btn link danger" type="button" data-wh-del="${r.id}">删除</button></td>` +
+            rowOps(r.id) +
             `</tr>`
           ).join('');
         }
         tableHtml = `<div class="table-wrap"><table class="tbl"><thead><tr>${thead}</tr></thead><tbody>${body}</tbody></table></div>` + pagerHtml(pg);
       }
-      host.innerHTML = whToolbar(tab) + whSelBar() + `<div class="card">${tableHtml}</div>`;
+      host.innerHTML = whToolbar(tab) + (canDelete ? whSelBar() : '') + `<div class="card">${tableHtml}</div>`;
     }
 
     App.bindPager(host, 'wh-' + tab, () => paintWhDyn(container));
@@ -725,14 +733,17 @@
     const pgP = paginate('cert-person', personGroups);
     const urgentAll = s.urgent_count || 0;
     const expiredAll = s.expired_count || 0;
+    const canAdd = App.canAdd('certificates');
+    const canEdit = App.canEdit('certificates');
+    const canDelete = App.canDelete('certificates');
 
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">综合部</span>证书统计</div>` +
       `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，列表默认<b>折叠只显示第一本证书</b>，点击姓名旁的“N 本”可展开其余证书、再点“收起”折叠。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入“证书统计”栏目时如有 3 个月内到期或已过期证书会弹窗提醒（仓管台账不弹窗）。每本证书可在操作列「扫描件」中上传<b>证书扫描件</b>作为附件（企业证书存放于 data/附件/证书/企业资料/[证书名称]，人员证书存放于 data/附件/证书/人员证书/[姓名]/[证书名称]，Docker / NAS 对应 /data/附件/证书/企业资料/[证书名称]、/data/附件/证书/人员证书/[姓名]/[证书名称]），支持预览、下载。</div></div>` +
       `<div class="page-actions">` +
-      `<button class="btn soft" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button>` +
-      `<button class="btn soft" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button>` +
+      (canAdd ? `<button class="btn soft" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button>` : '') +
+      (canAdd ? `<button class="btn soft" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button>` : '') +
       `<button class="btn gold" type="button" data-cert-export>${ico('download')}导出证书统计</button>` +
       `</div></div>`;
 
@@ -764,6 +775,7 @@
       `</div>`;
 
     function selBar(kind, sel) {
+      if (!canDelete) return '';
       return (
         `<div class="sel-bar ${sel.size ? 'show' : ''}" data-cert-bar="${kind}">` +
         `<span class="sel-count">已选 <b>${sel.size}</b> 条</span><span class="spacer"></span>` +
@@ -776,25 +788,25 @@
     const compBody = !company.length
       ? emptyHtml('还没有公司证书', '点击右上方“新增公司证书”录入公司资质证书及有效期。', '', 'shield')
       : `<div class="table-wrap"><table class="tbl"><thead><tr>` +
-        `<th class="w-chk"><input type="checkbox" data-cert-all="company" aria-label="全选本页" title="全选本页"></th>` +
+        (canDelete ? `<th class="w-chk"><input type="checkbox" data-cert-all="company" aria-label="全选本页" title="全选本页"></th>` : '') +
         `<th class="w-idx">序号</th><th>证书名称</th><th>证书编号</th><th>有效期至</th><th>状态</th><th>剩余时间</th><th>备注</th><th class="right">操作</th>` +
         `</tr></thead><tbody>` +
         pgC.rows.map((r, i) =>
           `<tr data-cert-row="company-${r.id}" class="${C.selCompany.has(r.id) ? 'sel' : ''}">` +
-          `<td class="w-chk"><input type="checkbox" data-cert-chk="company" data-id="${r.id}" ${C.selCompany.has(r.id) ? 'checked' : ''}></td>` +
+          (canDelete ? `<td class="w-chk"><input type="checkbox" data-cert-chk="company" data-id="${r.id}" ${C.selCompany.has(r.id) ? 'checked' : ''}></td>` : '') +
           `<td class="num dim">${pgC.start + i + 1}</td><td class="wrap"><span class="strong" style="font-weight:600">${esc(r.name)}</span></td>` +
           `<td class="mono">${esc(r.cert_no) || '—'}</td>` +
           `<td class="mono nowrap">${r.long_term ? '长期有效' : esc(r.expiry_date) || '—'}</td>` +
           `<td class="nowrap">${certBadge(r)}</td><td class="nowrap small">${certDays(r)}</td>` +
           `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-          `<td class="ops"><button class="btn link" type="button" data-cert-att="company" data-id="${r.id}">扫描件${r.attachment_count ? `(${r.attachment_count})` : ''}</button><button class="btn link" type="button" data-cert-edit="company" data-id="${r.id}">编辑</button><button class="btn link danger" type="button" data-cert-del="company" data-id="${r.id}">删除</button></td>` +
+          `<td class="ops"><button class="btn link" type="button" data-cert-att="company" data-id="${r.id}">扫描件${r.attachment_count ? `(${r.attachment_count})` : ''}</button>${canEdit ? `<button class="btn link" type="button" data-cert-edit="company" data-id="${r.id}">编辑</button>` : ''}${canDelete ? `<button class="btn link danger" type="button" data-cert-del="company" data-id="${r.id}">删除</button>` : ''}</td>` +
           `</tr>`
         ).join('') + `</tbody></table></div>` + pagerHtml(pgC);
 
     const personBody = !personGroups.length
       ? emptyHtml('还没有人员证书', '点击右上方“新增人员证书”录入人员证书类别、证书编号及有效期。', '', 'shield')
       : `<div class="table-wrap"><table class="tbl cert-person-tbl"><thead><tr>` +
-        `<th class="w-chk"><input type="checkbox" data-cert-all="person" aria-label="全选本页" title="全选本页"></th>` +
+        (canDelete ? `<th class="w-chk"><input type="checkbox" data-cert-all="person" aria-label="全选本页" title="全选本页"></th>` : '') +
         `<th class="w-idx">序号</th><th>姓名</th><th>身份证号</th><th>证书类别</th><th>证书编号</th><th>有效期至</th><th>状态</th><th>剩余时间</th><th>备注</th><th class="right">操作</th>` +
         `</tr></thead><tbody>` +
         pgP.rows.map((g, gi) => {
@@ -813,13 +825,13 @@
               : '';
             return (
               `<tr data-cert-row="person-${r.id}" data-cert-group="${esc(g.key)}" class="${C.selPerson.has(r.id) ? 'sel' : ''} ${first ? 'cert-group-first' : 'cert-subrow'}">` +
-              `<td class="w-chk"><input type="checkbox" data-cert-chk="person" data-id="${r.id}" ${C.selPerson.has(r.id) ? 'checked' : ''}></td>` +
+              (canDelete ? `<td class="w-chk"><input type="checkbox" data-cert-chk="person" data-id="${r.id}" ${C.selPerson.has(r.id) ? 'checked' : ''}></td>` : '') +
               lead +
               `<td class="nowrap">${esc(r.cert_type)}</td><td class="mono">${esc(r.cert_no) || '—'}</td>` +
               `<td class="mono nowrap">${r.long_term ? '长期有效' : esc(r.expiry_date) || '—'}</td>` +
               `<td class="nowrap">${certBadge(r)}</td><td class="nowrap small">${certDays(r)}</td>` +
               `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-              `<td class="ops"><button class="btn link" type="button" data-cert-att="person" data-id="${r.id}">扫描件${r.attachment_count ? `(${r.attachment_count})` : ''}</button><button class="btn link" type="button" data-cert-edit="person" data-id="${r.id}">编辑</button><button class="btn link danger" type="button" data-cert-del="person" data-id="${r.id}">删除</button></td>` +
+              `<td class="ops"><button class="btn link" type="button" data-cert-att="person" data-id="${r.id}">扫描件${r.attachment_count ? `(${r.attachment_count})` : ''}</button>${canEdit ? `<button class="btn link" type="button" data-cert-edit="person" data-id="${r.id}">编辑</button>` : ''}${canDelete ? `<button class="btn link danger" type="button" data-cert-del="person" data-id="${r.id}">删除</button>` : ''}</td>` +
               `</tr>`
             );
           }).join('');
@@ -828,13 +840,13 @@
     const compCard =
       `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>公司证书 <span class="badge outline">${s.company_count || 0} 本</span></div>` +
       `<div class="card-sub">企业资质、安全生产许可证等公司名下证书</div></div>` +
-      `<div class="page-actions"><button class="btn primary sm" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button></div></div>` +
+      (canAdd ? `<div class="page-actions"><button class="btn primary sm" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button></div>` : '') + `</div>` +
       `<div class="card-body">${selBar('company', C.selCompany)}${compBody}</div></div>`;
 
     const personCard =
       `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>人员证书 <span class="badge outline">${s.person_count || 0} 本</span>${s.person_people_count ? `<span class="badge outline">${s.person_people_count} 人</span>` : ''}</div>` +
       `<div class="card-sub">建造师、安全生产考核合格证书、职称证书、八大员、特种工证书及其他证书；同一人员多本证书合并在同一序号，默认只显示第一本证书，点击“N 本”展开其余</div></div>` +
-      `<div class="page-actions"><button class="btn primary sm" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button></div></div>` +
+      (canAdd ? `<div class="page-actions"><button class="btn primary sm" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button></div>` : '') + `</div>` +
       `<div class="card-body">${selBar('person', C.selPerson)}${personBody}</div></div>`;
 
     container.innerHTML = head + stats + alertHtml + toolbar + compCard + personCard;
@@ -924,6 +936,8 @@
           ownerId: rec.id,
           title: `证书扫描件 · ${certLabel(kind)}`,
           subtitle: certDesc(kind, rec),
+          canUpload: canAdd,
+          canDelete: canDelete,
           onChange: () => { if (container.isConnected) loadCerts(container); },
         });
       }));
@@ -1138,12 +1152,18 @@
   // =====================================================================
   // 系统管理 · 用户设置（仅管理员）
   // =====================================================================
-  const U = { users: null, modules: null, deptOptions: [] };
+  const U = { users: null, modules: null, deptOptions: [], permLevels: [] };
   const DEPT_LABEL = { finance: '财务部', business: '业务部', general: '综合部', purchase: '采购部' };
   const DEFAULT_DEPTS = ['综合部', '财务部', '采购部', '工程部', '经营部'];
+  const DEFAULT_PERM_LEVELS = [
+    { key: 'all', name: '全部' },
+    { key: 'view', name: '只浏览' },
+    { key: 'add', name: '只新增不可删除' },
+  ];
+  const PERM_LEVEL_NAMES = { all: '全部', view: '只浏览', add: '只新增不可删除' };
   let usersSeq = 0;
 
-  function usersReset() { usersSeq++; U.users = null; U.modules = null; U.deptOptions = []; }
+  function usersReset() { usersSeq++; U.users = null; U.modules = null; U.deptOptions = []; U.permLevels = []; }
 
   async function loadUsers(container) {
     const my = ++usersSeq;
@@ -1159,6 +1179,7 @@
     U.users = d.users || [];
     U.modules = d.modules || [];
     U.deptOptions = (d.dept_options && d.dept_options.length) ? d.dept_options : DEFAULT_DEPTS.slice();
+    U.permLevels = (d.perm_levels && d.perm_levels.length) ? d.perm_levels : DEFAULT_PERM_LEVELS.slice();
     paintUsers(container);
   }
 
@@ -1169,30 +1190,46 @@
     return (keys || []).map((k) => map[k] || k);
   }
 
+  function permLevelName(lv) { return PERM_LEVEL_NAMES[lv] || '全部'; }
+
+  function collectPerms(el) {
+    const out = {};
+    el.querySelectorAll('input[name="perm"]:checked').forEach((cb) => {
+      const sel = el.querySelector(`select[data-perm-level="${cb.value}"]`);
+      out[cb.value] = sel ? sel.value : 'all';
+    });
+    return out;
+  }
+
   function paintUsers(container) {
     const users = U.users || [];
     const mods = U.modules || [];
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">系统管理</span>用户设置</div>` +
-      `<div class="page-desc">管理员可新增普通用户，设置<b>所属部门（可多选）</b>与<b>职务</b>，并为普通用户勾选可访问的模块；未开通的模块在侧栏隐藏，接口也会拒绝访问。审批模块（付款/开票/保证金/采购申请）默认对所有登录用户开放。管理员账号拥有全部模块权限，密码请在右上角账号菜单中修改。</div></div>` +
+      `<div class="page-desc">管理员可新增普通用户，设置<b>所属部门（可多选）</b>与<b>职务</b>，并为普通用户分配可访问的模块及每个模块的<b>权限级别</b>（全部 / 只浏览 / 只新增不可删除）；未开通的模块在侧栏隐藏，接口也会拒绝访问。审批模块（付款/开票/保证金/采购申请）默认对所有登录用户开放。管理员账号拥有全部模块权限，密码请在右上角账号菜单中修改。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-users-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn primary" type="button" data-users-act="new">${ico('plus')}新增普通用户</button>` +
       `</div></div>`;
     const notice = noticeHtml('info',
-      `部门可选：${(U.deptOptions.length ? U.deptOptions : DEFAULT_DEPTS).join('、')}（可多选）；职务可自定义填写，用于审批流程与首页展示。普通用户只能看到管理员分配的部门与模块，首页只展示有权限的部门概览与待办（财务部待办仅推送给管理员或所属部门含「财务部」的用户）；权限修改后即时生效。`);
+      `部门可选：${(U.deptOptions.length ? U.deptOptions : DEFAULT_DEPTS).join('、')}（可多选）；职务可自定义填写，用于审批流程与首页展示。普通用户只能看到管理员分配的部门与模块，首页只展示有权限的部门概览与待办（财务部待办仅推送给管理员或所属部门含「财务部」的用户）；权限修改后即时生效。模块权限级别：<b>全部</b>＝可查看、新增、修改、删除；<b>只浏览</b>＝只能查看、导出、打印，不能新增/修改/删除；<b>只新增不可删除</b>＝可查看、新增/导入/上传新记录，不能修改已有记录、不能删除（含批量删除、覆盖导入）。`);
     const tableHtml =
       `<div class="table-wrap"><table class="tbl"><thead><tr>` +
       `<th class="w-idx">序号</th><th>用户名</th><th>角色</th><th>部门 / 职务</th><th>可访问模块</th><th>创建时间</th><th>更新时间</th><th class="right">操作</th>` +
       `</tr></thead><tbody>` +
       users.map((u, i) => {
         const isAdmin = u.role === 'admin';
+        const lvMap = u.permission_levels || {};
         const names = isAdmin ? mods.map((m) => m.name) : moduleNames(u.permissions || []);
         const chips = isAdmin
           ? `<span class="badge income">全部模块（${mods.length} 个）</span>`
           : (names.length
-              ? `<div class="user-perm-badges">` + names.map((n) => `<span class="badge outline">${esc(n)}</span>`).join('') + `</div>`
+              ? `<div class="user-perm-badges">` + (u.permissions || []).map((k) => {
+                  const nm = mods.find((m) => m.key === k);
+                  const lv = lvMap[k] || 'all';
+                  return `<span class="badge outline perm-badge perm-${esc(lv)}">${esc(nm ? nm.name : k)} · ${esc(permLevelName(lv))}</span>`;
+                }).join('') + `</div>`
               : `<span class="muted small">未分配模块</span>`);
         const deptChips = (u.departments || []).length
           ? `<div class="user-dept-badges">` + (u.departments || []).map((dp) => `<span class="badge blue">${esc(dp)}</span>`).join('') + `</div>`
@@ -1244,20 +1281,32 @@
     const mods = U.modules || [];
     const deptOpts = U.deptOptions && U.deptOptions.length ? U.deptOptions : DEFAULT_DEPTS;
     const has = new Set(isEdit ? (rec.permissions || []) : []);
+    const lvMap = isEdit ? (rec.permission_levels || {}) : {};
+    const levelOpts = U.permLevels && U.permLevels.length ? U.permLevels : DEFAULT_PERM_LEVELS;
     const hasDept = new Set(isEdit ? (rec.departments || []) : []);
     const groups = isAdminRow ? '' : ['finance', 'business', 'general', 'purchase'].map((dept) => {
       const arr = mods.filter((m) => m.dept === dept && !m.public);
       if (!arr.length) return '';
       return (
         `<div class="perm-group"><div class="perm-group-title">${DEPT_LABEL[dept] || dept}</div><div class="perm-list">` +
-        arr.map((m) => `<label class="check-line"><input type="checkbox" name="perm" value="${esc(m.key)}" ${has.has(m.key) ? 'checked' : ''}> ${esc(m.name)}</label>`).join('') +
+        arr.map((m) => {
+          const checked = has.has(m.key);
+          const lv = lvMap[m.key] || 'all';
+          return (
+            `<div class="perm-row" data-perm-row="${esc(m.key)}">` +
+            `<label class="check-line"><input type="checkbox" name="perm" value="${esc(m.key)}" ${checked ? 'checked' : ''}> ${esc(m.name)}</label>` +
+            `<select class="select perm-level" name="perm_level" data-perm-level="${esc(m.key)}" ${checked ? '' : 'disabled'} title="选择「${esc(m.name)}」模块的权限级别">` +
+            levelOpts.map((x) => `<option value="${esc(x.key)}" ${x.key === lv ? 'selected' : ''}>${esc(x.name)}</option>`).join('') +
+            `</select></div>`
+          );
+        }).join('') +
         `</div></div>`
       );
     }).join('');
     const permSection = isAdminRow ? '' : (
-      `<div class="mini-title"><span>可访问模块</span><span class="line"></span></div>` +
+      `<div class="mini-title"><span>可访问模块与权限级别</span><span class="line"></span></div>` +
       `<div class="perm-groups">${groups}</div>` +
-      `<div class="hint" style="margin-top:8px">勾选后该普通用户可访问对应模块；未勾选的模块不会出现在其侧栏中，直接调用接口也会被拒绝。审批模块（付款申请 / 开票申请 / 保证金申请 / 采购申请）默认对所有登录用户开放，无需勾选。管理员默认拥有全部模块。</div>`
+      `<div class="hint" style="margin-top:8px">勾选模块后请选择该模块的权限级别：<b>全部</b>＝可查看、新增、修改、删除；<b>只浏览</b>＝只能查看、导出、打印；<b>只新增不可删除</b>＝可查看、新增/导入/上传新记录，不能修改已有记录、不能删除。未勾选的模块不会出现在其侧栏中，直接调用接口也会被拒绝。审批模块（付款申请 / 开票申请 / 保证金申请 / 采购申请）默认对所有登录用户开放，无需勾选。管理员默认拥有全部模块。</div>`
     );
     const deptChecks = deptOpts.map((dp) =>
       `<label class="check-line"><input type="checkbox" name="dept" value="${esc(dp)}" ${hasDept.has(dp) ? 'checked' : ''}> ${esc(dp)}</label>`
@@ -1279,6 +1328,16 @@
         `</div>` +
         permSection,
       submitText: isEdit ? '保存修改' : '创建用户',
+      onMount: (el) => {
+        el.querySelectorAll('input[name="perm"]').forEach((cb) => {
+          const sel = el.querySelector(`select[data-perm-level="${cb.value}"]`);
+          if (!sel) return;
+          cb.addEventListener('change', () => {
+            sel.disabled = !cb.checked;
+            if (cb.checked && !sel.value) sel.value = 'all';
+          });
+        });
+      },
       onSubmit: async (m) => {
         const departments = Array.from(m.el.querySelectorAll('input[name="dept"]:checked')).map((x) => x.value);
         const title = fieldVal(m.el, 'title');
@@ -1294,7 +1353,7 @@
           await api('/api/auth/users/' + rec.id, { method: 'PUT', body: { departments, title } });
           toast('管理员部门 / 职务已更新', 'ok');
         } else if (isEdit) {
-          const perms = Array.from(m.el.querySelectorAll('input[name="perm"]:checked')).map((x) => x.value);
+          const perms = collectPerms(m.el);
           const payload = { permissions: perms, departments, title };
           if (pw) { payload.password = pw; payload.confirm = confirmPw; }
           await api('/api/auth/users/' + rec.id, { method: 'PUT', body: payload });
@@ -1303,7 +1362,7 @@
           const username = fieldVal(m.el, 'username');
           if (!username) throw new Error('请填写用户名');
           if (!pw) throw new Error('请设置登录密码');
-          const perms = Array.from(m.el.querySelectorAll('input[name="perm"]:checked')).map((x) => x.value);
+          const perms = collectPerms(m.el);
           await api('/api/auth/users', { method: 'POST', body: { username, password: pw, confirm: confirmPw, permissions: perms, departments, title } });
           toast('普通用户已创建', 'ok');
         }

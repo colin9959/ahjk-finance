@@ -172,6 +172,7 @@
 
   function openPartyFlows(container, name) {
     const f = pt.filters;
+    const canEdit = App.canEdit('parties');
     const dr = openDrawer({ title: `对账 · ${esc(name)}`, sub: '', xwide: true, html: loadingHtml('正在加载对账数据…') });
     const query = qs({ company_id: App.state.companyId, name, date_from: f.date_from, date_to: f.date_to });
     let lastRes = null;
@@ -220,8 +221,8 @@
             `<td class="nowrap">${typeBadge(r.type)}</td>` +
             `<td class="center nowrap">` +
             (r.linked
-              ? `<span class="badge blue">手动关联</span> <button class="btn xs ghost" type="button" data-unlink="${r.id}" title="取消该流水与当前供应商的手动关联">取消关联</button>`
-              : `<span class="badge outline">自动关联</span> <button class="btn xs ghost" type="button" data-del-auto-flow="${r.id}" title="取消该流水的自动匹配（取消后不再自动匹配到本供应商，只能手动查询流水重新关联）">取消关联</button>`) +
+              ? `<span class="badge blue">手动关联</span>` + (canEdit ? ` <button class="btn xs ghost" type="button" data-unlink="${r.id}" title="取消该流水与当前供应商的手动关联">取消关联</button>` : '')
+              : `<span class="badge outline">自动关联</span>` + (canEdit ? ` <button class="btn xs ghost" type="button" data-del-auto-flow="${r.id}" title="取消该流水的自动匹配（取消后不再自动匹配到本供应商，只能手动查询流水重新关联）">取消关联</button>` : '')) +
             `</td></tr>`
           ).join('')
         : `<tr><td colspan="8"><div class="small muted" style="padding:10px 0">暂无匹配的流水记录；可点击“手动查询流水关联”查询流水表并勾选关联。</div></td></tr>`;
@@ -265,10 +266,11 @@
       }));
       dr.setFoot(
         `<button class="btn" type="button" data-close>关闭</button>` +
-        `<button class="btn soft" type="button" data-manual-link>${ico('search')}手动查询流水关联</button>` +
+        (canEdit ? `<button class="btn soft" type="button" data-manual-link>${ico('search')}手动查询流水关联</button>` : '') +
         `<button class="btn gold" type="button" data-export-flow>${ico('download')}导出对账 Excel</button>`
       );
-      dr.foot.querySelector('[data-manual-link]').addEventListener('click', () => {
+      const mlBtn = dr.foot.querySelector('[data-manual-link]');
+      if (mlBtn) mlBtn.addEventListener('click', () => {
         openSupplierFlowPicker(name, () => { load(); loadParties(container, false); });
       });
       dr.foot.querySelector('[data-export-flow]').addEventListener('click', () => {
@@ -607,6 +609,9 @@
 
   function openCollectionDetail(container, code) {
     const f = cl.filters;
+    const canAdd = App.canAdd('collections');
+    const canEdit = App.canEdit('collections');
+    const canDelete = App.canDelete('collections');
     const key = collectionKey(code);
     const dr = openDrawer({ title: '回款明细', sub: '', xwide: true, html: loadingHtml('正在加载项目明细…') });
     const query = '/api/collections/detail' + qs({ company_id: App.state.companyId, code, date_from: f.date_from, date_to: f.date_to });
@@ -655,11 +660,11 @@
               const amt = fmtNum(r.amount);
               let linkCell = '';
               if (src === 'auto') {
-                linkCell = `<span class="badge outline">自动关联</span> <button class="btn xs ghost" type="button" data-del-auto="${r.flow_id}" title="取消该流水对本项目的自动关联（整笔退出自动匹配，不影响原始流水）">取消关联</button>`;
+                linkCell = `<span class="badge outline">自动关联</span>` + (canEdit ? ` <button class="btn xs ghost" type="button" data-del-auto="${r.flow_id}" title="取消该流水对本项目的自动关联（整笔退出自动匹配，不影响原始流水）">取消关联</button>` : '');
               } else if (src === 'flow') {
-                linkCell = `<span class="badge blue">手动关联</span> <button class="btn xs ghost" type="button" data-unlink-flow="${r.flow_id}" data-receipt="${r.receipt_id || ''}" title="取消该流水与项目的手动关联">取消关联</button>`;
+                linkCell = `<span class="badge blue">手动关联</span>` + (canEdit ? ` <button class="btn xs ghost" type="button" data-unlink-flow="${r.flow_id}" data-receipt="${r.receipt_id || ''}" title="取消该流水与项目的手动关联">取消关联</button>` : '');
               } else {
-                linkCell = `<span class="badge gold">手工录入</span> <button class="btn xs ghost" type="button" data-del-manual="${r.receipt_id || r.id}" title="删除这条手工录入的回款记录">删除</button>`;
+                linkCell = `<span class="badge gold">手工录入</span>` + (canDelete ? ` <button class="btn xs ghost" type="button" data-del-manual="${r.receipt_id || r.id}" title="删除这条手工录入的回款记录">删除</button>` : '');
               }
               return (
                 `<tr>` +
@@ -685,14 +690,16 @@
         dr.setBody(html);
         dr.setFoot(
           `<button class="btn" type="button" data-close>关闭</button>` +
-          `<button class="btn soft" type="button" data-link-flow>${ico('link')}关联流水</button>` +
-          `<button class="btn gold" type="button" data-manual-rc>${ico('plus')}手动录入回款</button>` +
+          (canEdit ? `<button class="btn soft" type="button" data-link-flow>${ico('link')}关联流水</button>` : '') +
+          (canAdd ? `<button class="btn gold" type="button" data-manual-rc>${ico('plus')}手动录入回款</button>` : '') +
           `<button class="btn gold" type="button" data-export-cl>${ico('download')}导出 Excel</button>`
         );
-        dr.foot.querySelector('[data-link-flow]').addEventListener('click', () => {
+        const lfBtn = dr.foot.querySelector('[data-link-flow]');
+        if (lfBtn) lfBtn.addEventListener('click', () => {
           openCollectionFlowPicker(code, pname, reloadAll);
         });
-        dr.foot.querySelector('[data-manual-rc]').addEventListener('click', () => {
+        const mrBtn = dr.foot.querySelector('[data-manual-rc]');
+        if (mrBtn) mrBtn.addEventListener('click', () => {
           openManualCollectionReceipt(code, pname, reloadAll);
         });
         dr.foot.querySelector('[data-export-cl]').addEventListener('click', () => {
@@ -924,6 +931,7 @@
     const s = d.summary || {};
     const rows = d.deposits || [];
     const pending = d.pending || [];
+    const canEdit = App.canEdit('guarantee');
     const pgDep = App.paginate('deposits', rows);
     const pgPend = App.paginate('deposits-pending', pending);
 
@@ -966,13 +974,13 @@
             `<td class="center mono">${pgDep.start + idx + 1}</td>` +
             `<td class="mono nowrap">${esc(r.date)}</td>` +
             `<td class="wrap small"><span class="strong" style="font-weight:600">${esc(r.counterparty)}</span>${r.detail ? `<div class="small muted cell-2line" title="${esc(r.detail)}">${esc(r.detail)}</div>` : ''}</td>` +
-            `<td><input class="input" data-proj="${r.id}" value="${esc(r.project_name)}" placeholder="填写项目名称" maxlength="120" style="width:158px;height:28px;padding:2px 6px;font-size:12px"></td>` +
+            `<td><input class="input" data-proj="${r.id}" value="${esc(r.project_name)}" placeholder="${canEdit ? '填写项目名称' : '—'}" maxlength="120" style="width:158px;height:28px;padding:2px 6px;font-size:12px" ${canEdit ? '' : 'disabled'}></td>` +
             `<td class="num">${fmtNum(r.amount)}</td>` +
             `<td class="num income">${r.refunded_amount ? fmtNum(r.refunded_amount) : '<span class="num-zero">—</span>'}</td>` +
             `<td class="num ${r.pending_amount > 0.005 ? 'expense' : ''}">${fmtNum(r.pending_amount)}</td>` +
             `<td class="center nowrap">${statusBadge(r.status)}</td>` +
             `<td class="wrap"><div style="display:flex;flex-wrap:wrap;gap:2px;max-width:330px">${chips}</div></td>` +
-            `<td class="ops"><button class="btn link" type="button" data-refund="${r.id}">维护退回记录</button></td>` +
+            `<td class="ops">${canEdit ? `<button class="btn link" type="button" data-refund="${r.id}">维护退回记录</button>` : '<span class="muted small">—</span>'}</td>` +
             `</tr>`
           );
         }).join('') +
@@ -1009,6 +1017,7 @@
     App.bindPager(host, 'deposits-pending', () => paintDepositsDyn(container));
 
     host.querySelectorAll('[data-proj]').forEach((inp) => {
+      if (!canEdit) return;
       const save = async () => {
         const txId = Number(inp.dataset.proj);
         const row = rows.find((x) => x.id === txId);
@@ -1208,13 +1217,14 @@
 
   function paintReimburse(container) {
     const f = rb.filters;
+    const canAdd = App.canAdd('reimburse');
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">02</span>报销登记</div>` +
       `<div class="page-desc">支持从日常流水表的“报销”工作表导入，也可逐笔登记。记录日期、支付对象、支付金额、项目编码、项目名称、报销内容、类型、支付方式、支付日期、备注；<b>类型</b>决定该笔报销在“汇总查询统计”中归入哪个费用小类。统计区间按支付日期归属，未填支付日期时按报销日期。可按<b>项目编码</b>筛选某个项目的全部报销费用，下方“按项目汇总报销费用”会随日期/类型条件实时汇总。</div></div>` +
       `<div class="page-actions">` +
-      `<button class="btn" type="button" data-act="import">${ico('upload')}导入报销数据</button>` +
-      `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增报销</button>` +
+      (canAdd ? `<button class="btn" type="button" data-act="import">${ico('upload')}导入报销数据</button>` : '') +
+      (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增报销</button>` : '') +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +
       `</div></div>` +
       `<div class="toolbar" id="rb-filters">` +
@@ -1228,8 +1238,10 @@
       `<div id="rb-dyn"></div>`;
 
     App.enhanceCombos(container);
-    container.querySelector('[data-act="import"]').addEventListener('click', () => openReimbImport(container));
-    container.querySelector('[data-act="new"]').addEventListener('click', () => reimbModal(container, null));
+    const bImport = container.querySelector('[data-act="import"]');
+    if (bImport) bImport.addEventListener('click', () => openReimbImport(container));
+    const bNew = container.querySelector('[data-act="new"]');
+    if (bNew) bNew.addEventListener('click', () => reimbModal(container, null));
     container.querySelector('[data-act="export"]').addEventListener('click', () => {
       const q = qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q, type: f.type, project: f.project });
       App.download('/api/export/reimburse' + q).catch((e) => toast(e.message, 'err'));
@@ -1258,6 +1270,9 @@
     if (!host || !rb.data) return;
     const rows = rb.data.reimbursements || [];
     const s = rb.data.summary || {};
+    const canAdd = App.canAdd('reimburse');
+    const canEdit = App.canEdit('reimburse');
+    const canDelete = App.canDelete('reimburse');
     const f = rb.filters;
     const ps = rb.data.project_summary || { projects: [], unassigned: { count: 0, amount: 0 }, total_amount: 0 };
     const pgPj = App.paginate('rb-pj', ps.projects || []);
@@ -1309,18 +1324,20 @@
     if (!rows.length) {
       html += `<div class="card">${emptyHtml(f.project ? `「${curLabel}」暂无报销记录` : '暂无报销记录',
         f.project ? '当前日期区间、费用类型或关键字条件下，该项目没有报销记录；可调整筛选条件或点击“查看全部项目”。' : '可以导入日常流水表中的“报销”工作表，或点击“新增报销”逐笔登记。',
-        `<button class="btn primary" type="button" data-act="empty-new">${ico('plus')}新增报销</button>`, 'wallet')}</div>`;
+        canAdd ? `<button class="btn primary" type="button" data-act="empty-new">${ico('plus')}新增报销</button>` : '', 'wallet')}</div>`;
     } else {
       html +=
-        `<div class="row between mb-8" data-rb-bulk style="gap:12px;flex-wrap:wrap">` +
-        `<div class="small muted">已选 <b data-sel-count style="color:var(--brand)">0</b> 笔报销记录，勾选多笔后可在右侧批量删除</div>` +
-        `<button class="btn sm danger" type="button" data-bulk-del disabled>${ico('trash')}批量删除所选<span data-bulk-n></span></button>` +
-        `</div>` +
+        (canDelete
+          ? `<div class="row between mb-8" data-rb-bulk style="gap:12px;flex-wrap:wrap">` +
+            `<div class="small muted">已选 <b data-sel-count style="color:var(--brand)">0</b> 笔报销记录，勾选多笔后可在右侧批量删除</div>` +
+            `<button class="btn sm danger" type="button" data-bulk-del disabled>${ico('trash')}批量删除所选<span data-bulk-n></span></button>` +
+            `</div>`
+          : '') +
         `<div class="card"><div class="card-head"><div class="card-title">报销明细${f.project ? ` · ${esc(curLabel)}` : ''}</div></div><div class="card-body flush"><div class="table-wrap"><table class="tbl">` +
-        `<thead><tr><th class="center" style="width:34px"><input type="checkbox" data-check-all title="全选本页"></th><th>日期</th><th>支付对象</th><th class="num">支付金额</th><th>项目编码</th><th>项目名称</th><th>报销内容（详细）</th><th>类型</th><th>支付方式</th><th>支付日期</th><th>备注（实际发生）</th><th class="center">来源</th><th class="right">操作</th></tr></thead><tbody>` +
+        `<thead><tr>${canDelete ? '<th class="center" style="width:34px"><input type="checkbox" data-check-all title="全选本页"></th>' : ''}<th>日期</th><th>支付对象</th><th class="num">支付金额</th><th>项目编码</th><th>项目名称</th><th>报销内容（详细）</th><th>类型</th><th>支付方式</th><th>支付日期</th><th>备注（实际发生）</th><th class="center">来源</th><th class="right">操作</th></tr></thead><tbody>` +
         pgRb.rows.map((r) =>
           `<tr data-rid="${r.id}"${rb.sel.has(r.id) ? ' class="sel"' : ''}>` +
-          `<td class="center"><input type="checkbox" data-rb-sel="${r.id}" title="勾选后可批量删除"${rb.sel.has(r.id) ? ' checked' : ''}></td>` +
+          (canDelete ? `<td class="center"><input type="checkbox" data-rb-sel="${r.id}" title="勾选后可批量删除"${rb.sel.has(r.id) ? ' checked' : ''}></td>` : '') +
           `<td class="mono nowrap">${esc(r.date)}</td>` +
           `<td class="nowrap"><span class="strong" style="font-weight:600">${esc(r.payee)}</span></td>` +
           `<td class="num expense">${fmtNum(r.amount)}</td>` +
@@ -1332,7 +1349,7 @@
           `<td class="mono nowrap">${esc(r.pay_date) || '<span class="num-zero">—</span>'}</td>` +
           `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.note)}">${esc(r.note) || '—'}</div></td>` +
           `<td class="center nowrap"><span class="badge ${r.source === 'import' ? 'green' : 'outline'}">${r.source === 'import' ? '导入' : '手工'}</span></td>` +
-          `<td class="ops"><button class="btn link" type="button" data-edit="${r.id}">编辑</button><button class="btn link danger" type="button" data-del="${r.id}">删除</button></td>` +
+          `<td class="ops">${canEdit || canDelete ? `${canEdit ? `<button class="btn link" type="button" data-edit="${r.id}">编辑</button>` : ''}${canDelete ? `<button class="btn link danger" type="button" data-del="${r.id}">删除</button>` : ''}` : '<span class="muted small">—</span>'}</td>` +
           `</tr>`
         ).join('') +
         `</tbody></table></div>` + App.pagerHtml(pgRb) + `</div></div>`;

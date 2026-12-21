@@ -13,6 +13,7 @@
       loaded: false,
       user: null,
       permissions: [],
+      permissionLevels: {},
       isAdmin: false,
       modules: [],
     },
@@ -27,12 +28,29 @@
   App.DIR_LABEL = DIR_LABEL;
 
   // ------------------------------------------------------------------ 账号权限
-  // 管理员拥有全部模块；普通用户按分配的可访问模块判断。
+  // 管理员拥有全部模块；普通用户按分配的模块及级别判断：
+  //   all=全部；add=只新增不可删除（可查看、新增/导入/上传新记录，不能修改/删除）；view=只浏览（只能查看、导出、打印）
   App.can = function (perm) {
     if (!perm || perm === 'any') return true;
     if (perm === 'admin') return !!App.state.isAdmin;
     return !!App.state.isAdmin || (App.state.permissions || []).indexOf(perm) >= 0;
   };
+  App.permLevel = function (perm) {
+    if (!perm || perm === 'any' || perm === 'admin') return 'all';
+    if (App.state.isAdmin) return 'all';
+    const lv = (App.state.permissionLevels || {})[perm];
+    if (lv) return lv;
+    return (App.state.permissions || []).indexOf(perm) >= 0 ? 'all' : 'none';
+  };
+  // 可新增 / 导入 / 上传附件（全部、只新增不可删除）
+  App.canAdd = function (perm) {
+    const lv = App.permLevel(perm);
+    return lv === 'all' || lv === 'add';
+  };
+  // 可修改已有记录（仅全部）
+  App.canEdit = function (perm) { return App.permLevel(perm) === 'all'; };
+  // 可删除记录 / 附件（仅全部）
+  App.canDelete = function (perm) { return App.permLevel(perm) === 'all'; };
   App.isAdmin = function () { return !!App.state.isAdmin; };
 
   // ------------------------------------------------------------------ 图标
@@ -1142,12 +1160,15 @@
 
   /**
    * 附件（扫描件）弹窗：列表、上传、预览、下载、删除。
-   * opts: { ownerType: 'cert_company'|'cert_person'|'project', ownerId, title, subtitle, onChange(items) }
+   * opts: { ownerType: 'cert_company'|'cert_person'|'project', ownerId, title, subtitle, onChange(items), canUpload, canDelete }
+   * canUpload / canDelete 默认 true；模块权限为「只新增不可删除」或「只浏览」时由调用方传入 false 隐藏对应操作。
    */
   App.openAttachmentsModal = function (opts) {
     opts = opts || {};
     const ownerType = opts.ownerType;
     const ownerId = Number(opts.ownerId || 0);
+    const canUpload = opts.canUpload !== false;
+    const canDelete = opts.canDelete !== false;
     const st = { items: [], meta: {} };
 
     const m = openModal({
@@ -1156,11 +1177,13 @@
       html:
         `<div class="att-wrap">` +
         (opts.subtitle ? `<div class="att-sub">${esc(opts.subtitle)}</div>` : '') +
-        `<div class="att-bar">` +
-          `<button class="btn primary sm" type="button" data-att-pick><span data-ico="upload"></span>上传扫描件</button>` +
-          `<input type="file" data-att-input multiple accept="${ATT_ACCEPT}" hidden>` +
-          `<span class="att-hint" data-att-hint></span>` +
-        `</div>` +
+        (canUpload
+          ? `<div class="att-bar">` +
+            `<button class="btn primary sm" type="button" data-att-pick><span data-ico="upload"></span>上传扫描件</button>` +
+            `<input type="file" data-att-input multiple accept="${ATT_ACCEPT}" hidden>` +
+            `<span class="att-hint" data-att-hint></span>` +
+            `</div>`
+          : `<div class="att-bar"><span class="att-hint" data-att-hint></span></div>`) +
         `<div class="att-loc" data-att-loc></div>` +
         `<div class="att-list" data-att-list></div>` +
         `</div>`,
@@ -1179,7 +1202,7 @@
       if (!st.items.length) {
         listEl.innerHTML =
           `<div class="att-empty">${ico('file')}<div><b>还没有上传扫描件</b><br>` +
-          `<span>点击上方「上传扫描件」，或把文件拖到这里</span></div></div>`;
+          `<span>${canUpload ? '点击上方「上传扫描件」，或把文件拖到这里' : '当前账号对该模块没有上传权限'}</span></div></div>`;
         return;
       }
       listEl.innerHTML = st.items.map((a) => {
@@ -1196,7 +1219,7 @@
           `<div class="att-ops">` +
             `<button class="btn soft sm" type="button" data-att-view="${a.id}"><span data-ico="eye"></span>预览</button>` +
             `<button class="btn soft sm" type="button" data-att-dl="${a.id}"><span data-ico="download"></span>下载</button>` +
-            `<button class="btn soft sm danger" type="button" data-att-del="${a.id}"><span data-ico="trash"></span>删除</button>` +
+            (canDelete ? `<button class="btn soft sm danger" type="button" data-att-del="${a.id}"><span data-ico="trash"></span>删除</button>` : '') +
           `</div>` +
           `</div>`
         );
@@ -1306,15 +1329,17 @@
       });
     }
 
-    pickBtn.addEventListener('click', () => input.click());
-    input.addEventListener('change', () => { if (input.files && input.files.length) upload(input.files); });
+    if (pickBtn && input) {
+      pickBtn.addEventListener('click', () => input.click());
+      input.addEventListener('change', () => { if (input.files && input.files.length) upload(input.files); });
 
-    ['dragenter', 'dragover'].forEach((ev) => listEl.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); listEl.classList.add('drag'); }));
-    ['dragleave', 'drop'].forEach((ev) => listEl.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); listEl.classList.remove('drag'); }));
-    listEl.addEventListener('drop', (e) => {
-      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
-      if (files.length) upload(files);
-    });
+      ['dragenter', 'dragover'].forEach((ev) => listEl.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); listEl.classList.add('drag'); }));
+      ['dragleave', 'drop'].forEach((ev) => listEl.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); listEl.classList.remove('drag'); }));
+      listEl.addEventListener('drop', (e) => {
+        const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+        if (files.length) upload(files);
+      });
+    }
 
     listEl.addEventListener('click', (e) => {
       const t = e.target && e.target.closest ? e.target.closest('button') : null;

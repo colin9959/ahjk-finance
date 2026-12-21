@@ -23,6 +23,7 @@ from routes_auth import (
     MODULE_KEYS,
     PERMISSION_MODULES,
     _user_departments,
+    _user_permission_levels,
     _user_permissions,
     current_user_row,
 )
@@ -1326,6 +1327,7 @@ def api_home_overview():
             "title": (row["title"] if "title" in row.keys() else "") or "",
             "departments": _user_departments(conn, row["id"]),
             "permissions": list(MODULE_KEYS) if is_admin else perms,
+            "permission_levels": _user_permission_levels(conn, row),
         }
 
     allowed = set(MODULE_KEYS) if is_admin else set(perms)

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """登录认证与用户权限：首次进入可自定义管理员账号与密码；管理员可新增普通用户并分配可访问模块。"""
 from datetime import timedelta
+import re
 import secrets
 
 from flask import Blueprint, jsonify, request, session
@@ -40,6 +41,20 @@ MODULE_KEYS = [m["key"] for m in PERMISSION_MODULES]
 MODULE_NAMES = {m["key"]: m["name"] for m in PERMISSION_MODULES}
 PUBLIC_MODULE_KEYS = [m["key"] for m in PERMISSION_MODULES if m.get("public")]
 
+# 模块权限级别（v1.3.7）：all=全部；view=只浏览（可查看、导出、打印）；add=只新增不可删除（可查看、新增/导入/上传新记录，不能修改、删除已有记录）
+PERM_LEVELS = [
+    {"key": "all", "name": "全部"},
+    {"key": "view", "name": "只浏览"},
+    {"key": "add", "name": "只新增不可删除"},
+]
+PERM_LEVEL_KEYS = [x["key"] for x in PERM_LEVELS]
+PERM_LEVEL_NAMES = {x["key"]: x["name"] for x in PERM_LEVELS}
+PERM_LEVEL_ALIASES = {
+    "all": "all", "full": "all", "write": "all", "admin": "all", "全部": "all",
+    "view": "view", "read": "view", "readonly": "view", "browse": "view", "只浏览": "view",
+    "add": "add", "create": "add", "addonly": "add", "只新增不可删除": "add",
+}
+
 # 普通用户所属部门（可多选），职务可自定义填写
 DEPARTMENTS = ["综合部", "财务部", "采购部", "工程部", "经营部"]
 
@@ -53,15 +68,49 @@ PUBLIC_API = {
 }
 
 
+def _norm_level(v):
+    """规范化权限级别：默认/空/True → all；无法识别返回 None。"""
+    if v is None or v is True:
+        return "all"
+    if v is False:
+        return None
+    s = str(v).strip().lower()
+    if not s:
+        return "all"
+    return PERM_LEVEL_ALIASES.get(s) or PERM_LEVEL_ALIASES.get(str(v).strip())
+
+
+def _user_permission_levels(conn, row):
+    """返回该用户的模块权限级别映射 {module_key: all|add|view}（管理员全部模块为 all；审批模块所有登录用户默认 all）。"""
+    if not row:
+        return {}
+    if row["role"] == "admin":
+        return {k: "all" for k in MODULE_KEYS}
+    levels = {}
+    try:
+        rows = conn.execute("SELECT module_key, level FROM user_permissions WHERE user_id=?", (row["id"],)).fetchall()
+    except Exception:
+        rows = []
+        try:
+            rows = [{"module_key": r[0], "level": "all"} for r in conn.execute("SELECT module_key FROM user_permissions WHERE user_id=?", (row["id"],)).fetchall()]
+        except Exception:
+            rows = []
+    got = {}
+    for r in rows:
+        mk = r["module_key"]
+        if mk in MODULE_NAMES:
+            got[mk] = _norm_level(r["level"]) or "all"
+    for k in PUBLIC_MODULE_KEYS:
+        got[k] = "all"
+    for k in MODULE_KEYS:
+        if k in got:
+            levels[k] = got[k]
+    return levels
+
+
 def _user_permissions(conn, row):
     """返回该用户可访问的模块 key 列表（管理员拥有全部模块；审批模块所有登录用户默认开通）。"""
-    if not row:
-        return []
-    if row["role"] == "admin":
-        return list(MODULE_KEYS)
-    rows = conn.execute("SELECT module_key FROM user_permissions WHERE user_id=?", (row["id"],)).fetchall()
-    got = {r["module_key"] for r in rows} | set(PUBLIC_MODULE_KEYS)
-    return [k for k in MODULE_KEYS if k in got]
+    return [k for k in MODULE_KEYS if k in _user_permission_levels(conn, row)]
 
 
 def _user_departments(conn, uid):
@@ -104,6 +153,7 @@ def _user_public(conn, row):
         "title": (row["title"] if "title" in keys else "") or "",
         "departments": _user_departments(conn, row["id"]),
         "permissions": _user_permissions(conn, row),
+        "permission_levels": _user_permission_levels(conn, row),
     }
 
 
@@ -147,16 +197,87 @@ def _check_username(username):
 
 
 def _norm_permissions(raw):
+    """规范化模块权限：支持旧格式列表（视为全部）或字典 {module_key: level}，返回按模块顺序的 {key: level}。"""
+    if raw is None:
+        return {}
+    pairs = []
     if isinstance(raw, str):
-        raw = raw.split(",")
-    if not isinstance(raw, list):
-        return []
-    got = set()
-    for k in raw:
+        pairs = [(x, "all") for x in raw.split(",")]
+    elif isinstance(raw, dict):
+        pairs = list(raw.items())
+    elif isinstance(raw, list):
+        for x in raw:
+            if isinstance(x, dict):
+                k = x.get("key") or x.get("module_key") or x.get("module") or ""
+                lv = x.get("level") if "level" in x else x.get("permission")
+                pairs.append((k, lv if lv is not None else "all"))
+            elif isinstance(x, (list, tuple)) and len(x) >= 2:
+                pairs.append((x[0], x[1]))
+            else:
+                pairs.append((x, "all"))
+    got = {}
+    for k, lv in pairs:
         k = str(k or "").strip()
-        if k in MODULE_NAMES:
-            got.add(k)
-    return [k for k in MODULE_KEYS if k in got]
+        if k not in MODULE_NAMES or k in PUBLIC_MODULE_KEYS:
+            continue
+        level = _norm_level(lv if lv is not None else "all")
+        if not level:
+            raise ValueError(f"模块「{MODULE_NAMES[k]}」的权限级别无效")
+        got[k] = level
+    return {k: got[k] for k in MODULE_KEYS if k in got}
+
+
+# 写操作分类：create 新增（含导入新增、上传附件）；preview 预览解析（不落库）；update 修改；delete 删除
+_CREATE_PATH_RE = [
+    re.compile(p) for p in (
+        r"^/api/transactions$", r"^/api/reimburse$", r"^/api/projects$",
+        r"^/api/import/bank/commit$", r"^/api/reimburse/import/commit$",
+        r"^/api/invoices/(commit|in|out)$",
+        r"^/api/biz/settlements$",
+        r"^/api/biz/settlements/\d+/(invoices|receipts|cost-invoices|payments|fees)$",
+        r"^/api/biz/settlements/\d+/(invoices|cost-invoices)/commit$",
+        r"^/api/warehouse/(items|inbound|outbound)$",
+        r"^/api/certificates/(company|person)$", r"^/api/certificates/person/batch-create$",
+        r"^/api/collections/receipts/manual$",
+    )
+]
+
+
+def _mutation_action(path, method):
+    """判断写操作属于 create / preview / update / delete。"""
+    if method == "DELETE":
+        return "delete"
+    if "/delete" in path or "-delete" in path or path.endswith("/unlink"):
+        return "delete"
+    if path.endswith("/preview"):
+        return "preview"
+    if path == "/api/import/daily/commit":
+        data = request.get_json(silent=True) or {}
+        policy = (data.get("conflict_policy") or "ask")
+        return "create" if policy != "overwrite" else "update"
+    if path == "/api/projects/import/commit":
+        data = request.get_json(silent=True) or {}
+        return "create" if (data.get("mode") or "upsert") == "skip" else "update"
+    if path == "/api/warehouse/import/commit":
+        # 覆盖导入会删除原有台账；合并导入会更新已有参数行 → 均按修改处理，只新增级别不可用
+        return "update"
+    for rx in _CREATE_PATH_RE:
+        if rx.match(path):
+            return "create"
+    return "update"
+
+
+def _level_denied(name, level, action):
+    """按权限级别判断该写操作是否允许；返回 None 表示允许，否则返回错误文案。"""
+    if level == "all":
+        return None
+    if level == "view":
+        return f"当前账号对「{name}」模块仅有「只浏览」权限，不能执行新增、修改或删除操作"
+    if level == "add":
+        if action in ("create", "preview"):
+            return None
+        return f"当前账号对「{name}」模块权限为「只新增不可删除」，不能修改或删除已有数据"
+    return f"当前账号对「{name}」模块仅有「只浏览」权限，不能执行该操作"
 
 
 def _attachment_module(conn):
@@ -245,9 +366,16 @@ def _auth_guard():
             # 附件（证书扫描件 / 项目合同）按归属记录对应的模块校验权限
             if row["role"] != "admin":
                 key = _attachment_module(conn)
-                if key and key not in _user_permissions(conn, row):
+                if key:
+                    levels = _user_permission_levels(conn, row)
                     name = MODULE_NAMES.get(key, key)
-                    return jsonify(ok=False, error=f"当前账号没有访问「{name}」模块的权限，请联系管理员开通", need_permission=True), 403
+                    if key not in levels:
+                        return jsonify(ok=False, error=f"当前账号没有访问「{name}」模块的权限，请联系管理员开通", need_permission=True), 403
+                    if request.method not in ("GET", "HEAD", "OPTIONS"):
+                        action = "create" if request.method == "POST" else "delete"
+                        msg = _level_denied(name, levels.get(key), action)
+                        if msg:
+                            return jsonify(ok=False, error=msg, need_permission=True), 403
             return None
         kind, key = _permission_for(path, request.method)
         if kind == "admin":
@@ -255,10 +383,15 @@ def _auth_guard():
                 return jsonify(ok=False, error="该功能仅管理员可使用", need_permission=True), 403
         elif kind == "perm":
             if row["role"] != "admin":
-                perms = _user_permissions(conn, row)
-                if key not in perms:
-                    name = MODULE_NAMES.get(key, key)
+                levels = _user_permission_levels(conn, row)
+                name = MODULE_NAMES.get(key, key)
+                if key not in levels:
                     return jsonify(ok=False, error=f"当前账号没有访问「{name}」模块的权限，请联系管理员开通", need_permission=True), 403
+                if request.method not in ("GET", "HEAD", "OPTIONS"):
+                    action = _mutation_action(path, request.method)
+                    msg = _level_denied(name, levels.get(key), action)
+                    if msg:
+                        return jsonify(ok=False, error=msg, need_permission=True), 403
     return None
 
 
@@ -279,6 +412,7 @@ def auth_status():
         user=user,
         modules=PERMISSION_MODULES,
         departments=DEPARTMENTS,
+        perm_levels=PERM_LEVELS,
     )
 
 
@@ -367,7 +501,7 @@ def api_users():
             u["created_at"] = r["created_at"]
             u["updated_at"] = r["updated_at"]
             users.append(u)
-    return jsonify(ok=True, users=users, modules=PERMISSION_MODULES, dept_options=DEPARTMENTS)
+    return jsonify(ok=True, users=users, modules=PERMISSION_MODULES, dept_options=DEPARTMENTS, perm_levels=PERM_LEVELS)
 
 
 @bp.post("/api/auth/users")
@@ -376,7 +510,8 @@ def api_user_create():
     username = _check_username(data.get("username"))
     pw = data.get("password")
     confirm = data.get("confirm") if data.get("confirm") is not None else pw
-    permissions = _norm_permissions(data.get("permissions"))
+    raw_perms = data.get("permissions") if "permissions" in data else data.get("permission_levels")
+    permissions = _norm_permissions(raw_perms)
     departments = _norm_departments(data.get("departments"))
     title = _norm_title(data.get("title"))
     with db_session() as conn:
@@ -389,8 +524,8 @@ def api_user_create():
             (username, generate_password_hash(pw, method=HASH_METHOD), "user", title, ts, ts),
         )
         uid = cur.lastrowid
-        for key in permissions:
-            conn.execute("INSERT OR IGNORE INTO user_permissions(user_id, module_key) VALUES (?,?)", (uid, key))
+        for key, level in permissions.items():
+            conn.execute("INSERT OR REPLACE INTO user_permissions(user_id, module_key, level) VALUES (?,?,?)", (uid, key, level))
         for dept in departments:
             conn.execute("INSERT OR IGNORE INTO user_departments(user_id, dept) VALUES (?,?)", (uid, dept))
         row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
@@ -409,7 +544,7 @@ def api_user_update(uid):
         is_admin = row["role"] == "admin"
         if is_admin:
             # 管理员账号只允许维护部门/职务，密码请在右上角账号菜单修改
-            if data.get("password") or "permissions" in data:
+            if data.get("password") or "permissions" in data or "permission_levels" in data:
                 raise ValueError("管理员账号请在右上角账号菜单中修改密码")
         if not is_admin and data.get("password"):
             pw = data.get("password")
@@ -419,11 +554,12 @@ def api_user_update(uid):
                 "UPDATE users SET password_hash=?, updated_at=? WHERE id=?",
                 (generate_password_hash(pw, method=HASH_METHOD), ts, uid),
             )
-        if not is_admin and "permissions" in data:
-            permissions = _norm_permissions(data.get("permissions"))
+        if not is_admin and ("permissions" in data or "permission_levels" in data):
+            raw_perms = data.get("permissions") if "permissions" in data else data.get("permission_levels")
+            permissions = _norm_permissions(raw_perms)
             conn.execute("DELETE FROM user_permissions WHERE user_id=?", (uid,))
-            for key in permissions:
-                conn.execute("INSERT OR IGNORE INTO user_permissions(user_id, module_key) VALUES (?,?)", (uid, key))
+            for key, level in permissions.items():
+                conn.execute("INSERT OR REPLACE INTO user_permissions(user_id, module_key, level) VALUES (?,?,?)", (uid, key, level))
         if "departments" in data:
             departments = _norm_departments(data.get("departments"))
             conn.execute("DELETE FROM user_departments WHERE user_id=?", (uid,))

@@ -974,8 +974,16 @@ a.dept-stat:hover {
 .perm-groups { display: flex; flex-direction: column; gap: 10px; }
 .perm-group { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 11px; background: var(--panel-2); }
 .perm-group-title { font-size: 12px; font-weight: 700; color: var(--brand-2); letter-spacing: .4px; margin-bottom: 8px; }
-.perm-list { display: flex; flex-wrap: wrap; gap: 7px 16px; }
+.perm-list { display: flex; flex-wrap: wrap; gap: 7px 14px; }
 .perm-list .check-line { font-size: 12.5px; }
+/* v1.3.7 模块权限级别：每个模块一行（勾选 + 级别下拉） */
+.perm-list .perm-row { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px 5px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.perm-row .check-line { white-space: nowrap; }
+.perm-row .perm-level { width: 138px; height: 30px; padding: 0 8px; font-size: 12.5px; }
+.perm-row .perm-level:disabled { opacity: .45; cursor: not-allowed; }
+.user-perm-badges .perm-badge.perm-view { color: #64748b; border-color: #cbd5e1; }
+.user-perm-badges .perm-badge.perm-add { color: #1d4ed8; border-color: #93c5fd; background: #eff6ff; }
+.user-perm-badges .perm-badge.perm-all { color: #047857; border-color: #6ee7b7; background: #ecfdf5; }
 
 @media (max-width: 900px) {
   .dept-grid { grid-template-columns: 1fr; }

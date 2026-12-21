@@ -492,9 +492,11 @@ CREATE TABLE IF NOT EXISTS cert_person (
 CREATE INDEX IF NOT EXISTS idx_cert_person ON cert_person(company_id);
 
 -- 用户可访问模块权限（仅普通用户需要配置；管理员默认拥有全部权限）
+-- v1.3.7：level 为模块权限级别：all=全部、add=只新增不可删除、view=只浏览（旧数据默认 all）
 CREATE TABLE IF NOT EXISTS user_permissions (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     module_key TEXT NOT NULL,
+    level TEXT NOT NULL DEFAULT 'all',
     PRIMARY KEY (user_id, module_key)
 );
 
@@ -805,12 +807,21 @@ def migrate_approval_v136(conn: sqlite3.Connection):
         conn.execute("ALTER TABLE users ADD COLUMN title TEXT NOT NULL DEFAULT ''")
 
 
+def migrate_permission_levels_v137(conn: sqlite3.Connection):
+    """v1.3.7：模块权限增加级别列 level（all 全部 / add 只新增不可删除 / view 只浏览）；旧数据默认全部。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_permissions)").fetchall()}
+    if "level" not in cols:
+        conn.execute("ALTER TABLE user_permissions ADD COLUMN level TEXT NOT NULL DEFAULT 'all'")
+    conn.execute("UPDATE user_permissions SET level='all' WHERE level IS NULL OR TRIM(level)=''")
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
     cleanup_placeholder_invoices(conn)
     migrate_project_collections(conn)
     migrate_approval_v136(conn)
+    migrate_permission_levels_v137(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

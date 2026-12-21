@@ -59,6 +59,8 @@
 
   function paintList(container) {
     const rows = state.items || [];
+    const canAdd = App.canAdd('biz_settlement');
+    const canDelete = App.canDelete('biz_settlement');
     const pg = paginate('biz-list', rows);
     const head =
       `<div class="page-head">` +
@@ -67,7 +69,7 @@
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn gold" type="button" data-act="export-all">${ico('download')}导出${state.query ? '当前查询' : '全部'}</button>` +
-      `<button class="btn primary" type="button" data-act="new">${ico('plus')}新建结算项目</button>` +
+      (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}新建结算项目</button>` : '') +
       `</div></div>`;
 
     const toolbar =
@@ -84,7 +86,7 @@
       tableHtml = emptyHtml(
         hasQuery ? '没有符合条件的结算项目' : '还没有合作项目结算台账',
         hasQuery ? '可以更换项目编号或重置查询条件后再试。' : '点击右上角“新建结算项目”，从公司项目编码库选择项目后开始录入开票、回款、成本票与支付明细。',
-        hasQuery ? '' : `<button class="btn primary" type="button" data-act="new">${ico('plus')}新建结算项目</button>`, 'coins'
+        hasQuery ? '' : (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}新建结算项目</button>` : ''), 'coins'
       );
     } else {
       tableHtml =
@@ -109,7 +111,7 @@
             `<td class="num">${fmtNum(s.receipt_total)}</td>` +
             `<td class="num">${fmtNum(s.payment_total)}</td>` +
             `<td class="small muted nowrap">${esc((r.updated_at || '').slice(0, 16))}</td>` +
-            `<td class="ops"><button class="btn link" type="button" data-open="${r.id}">打开</button><button class="btn link danger" type="button" data-del="${r.id}">删除</button></td>` +
+            `<td class="ops"><button class="btn link" type="button" data-open="${r.id}">打开</button>${canDelete ? `<button class="btn link danger" type="button" data-del="${r.id}">删除</button>` : ''}</td>` +
             `</tr>`
           );
         }).join('') +
@@ -260,6 +262,14 @@
     const s = d.summary;
     const counts = s.counts || {};
     const suppliers = (s.suppliers || []).map((x) => x.name);
+    const canAdd = App.canAdd('biz_settlement');
+    const canEdit = App.canEdit('biz_settlement');
+    const canDelete = App.canDelete('biz_settlement');
+    const childOps = (kind, id) => {
+      const btns = (canEdit ? `<button class="btn link" type="button" data-edit-${kind}="${id}">编辑</button>` : '') +
+        (canDelete ? `<button class="btn link danger" type="button" data-del-${kind}="${id}">删除</button>` : '');
+      return `<td class="ops">${btns || '<span class="muted small">—</span>'}</td>`;
+    };
 
     const head =
       `<div class="page-head">` +
@@ -268,9 +278,9 @@
       `<div class="page-desc">合作项目结算台账 · 仅本项目独立数据${st.remark ? ' · 备注：' + esc(st.remark) : ''}</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn ghost" type="button" data-act="back">${ico('arrow')}返回列表</button>` +
-      `<button class="btn soft" type="button" data-act="edit-remark">${ico('edit')}编辑备注</button>` +
+      (canEdit ? `<button class="btn soft" type="button" data-act="edit-remark">${ico('edit')}编辑备注</button>` : '') +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出本项目</button>` +
-      `<button class="btn danger" type="button" data-act="del-project">${ico('trash')}删除项目</button>` +
+      (canDelete ? `<button class="btn danger" type="button" data-act="del-project">${ico('trash')}删除项目</button>` : '') +
       `</div></div>`;
 
     const stats =
@@ -302,12 +312,14 @@
       `<td class="num">${fmtNum(r.amount)}</td><td class="nowrap">${rateText(r.tax_rate)}</td>` +
       `<td class="num">${fmtNum(r.tax_amount)}</td><td class="num">${fmtNum(r.prepay_tax)}</td>` +
       `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-      `<td class="ops"><button class="btn link" type="button" data-edit-inv="${r.id}">编辑</button><button class="btn link danger" type="button" data-del-inv="${r.id}">删除</button></td></tr>`
+      childOps('inv', r.id) + `</tr>`
     ).join('');
     const invCard = section('开票信息统计',
       `共 ${counts.invoices || 0} 张 · 含税金额合计 ¥${fmtNum(s.invoice_total)} · 税额合计 ¥${fmtNum(s.invoice_tax_total)} · 预缴合计 ¥${fmtNum(s.prepay_total)}`,
-      `<button class="btn soft sm" type="button" data-act="recog-inv">${ico('upload')}识别发票导入</button>` +
-      `<button class="btn primary sm" type="button" data-act="new-inv">${ico('plus')}新增开票</button>`,
+      canAdd
+        ? `<button class="btn soft sm" type="button" data-act="recog-inv">${ico('upload')}识别发票导入</button>` +
+          `<button class="btn primary sm" type="button" data-act="new-inv">${ico('plus')}新增开票</button>`
+        : '',
       tbl(`<th class="w-idx">序号</th><th>开票时间</th><th>发票号码</th><th>购买方</th><th>开票内容</th><th class="num">含税金额</th><th>税率</th><th class="num">税额</th><th class="num">预缴税款</th><th>备注</th><th class="right">操作</th>`,
         invRows, '还没有开票信息，可手动新增或识别发票导入')
     );
@@ -316,11 +328,11 @@
     const recRows = (d.receipts || []).map((r) =>
       `<tr><td class="num dim">${r.seq}</td><td class="mono nowrap">${esc(r.date)}</td><td class="num">${fmtNum(r.amount)}</td>` +
       `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-      `<td class="ops"><button class="btn link" type="button" data-edit-rec="${r.id}">编辑</button><button class="btn link danger" type="button" data-del-rec="${r.id}">删除</button></td></tr>`
+      childOps('rec', r.id) + `</tr>`
     ).join('');
     const recCard = section('回款信息',
       `共 ${counts.receipts || 0} 笔 · 回款金额合计 ¥${fmtNum(s.receipt_total)}`,
-      `<button class="btn primary sm" type="button" data-act="new-rec">${ico('plus')}新增回款</button>`,
+      canAdd ? `<button class="btn primary sm" type="button" data-act="new-rec">${ico('plus')}新增回款</button>` : '',
       tbl(`<th class="w-idx">序号</th><th>到账时间</th><th class="num">回款金额</th><th>备注</th><th class="right">操作</th>`, recRows, '还没有回款记录，点击“新增回款”录入')
     );
 
@@ -336,12 +348,14 @@
       `<td class="num">${r.kind === '普' ? '<span class="num-zero" title="增值税普通发票税额记为 -，不计入成本发票税额合计">-</span>' : fmtNum(r.tax_amount)}</td>` +
       `<td class="num">${fmtNum(r.amount_total)}</td>` +
       `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-      `<td class="ops"><button class="btn link" type="button" data-edit-cost="${r.id}">编辑</button><button class="btn link danger" type="button" data-del-cost="${r.id}">删除</button></td></tr>`
+      childOps('cost', r.id) + `</tr>`
     ).join('');
     const costCard = section('成本发票明细',
       `共 ${counts.cost_invoices || 0} 张 · 含税金额合计 ¥${fmtNum(s.cost_total)} · 可抵扣税额合计（专票）¥${fmtNum(s.cost_tax_total)}`,
-      `<button class="btn soft sm" type="button" data-act="recog-cost">${ico('upload')}识别发票导入</button>` +
-      `<button class="btn primary sm" type="button" data-act="new-cost">${ico('plus')}新增成本票</button>`,
+      canAdd
+        ? `<button class="btn soft sm" type="button" data-act="recog-cost">${ico('upload')}识别发票导入</button>` +
+          `<button class="btn primary sm" type="button" data-act="new-cost">${ico('plus')}新增成本票</button>`
+        : '',
       tbl(`<th class="w-idx">序号</th><th>开票时间</th><th>销售单位</th><th>发票种类</th><th>发票号码</th><th>购买方</th><th>开票内容</th><th>税率</th><th class="num">税额</th><th class="num">含税金额</th><th>备注</th><th class="right">操作</th>`,
         costRows, '还没有成本发票，可手动新增或识别发票导入')
     );
@@ -359,12 +373,12 @@
         `<td class="num">${fmtNum(r.amount)}</td><td class="num">${fmtNum(r.invoice_remaining)}</td>` +
         `<td class="num">${fmtNum(r.stock_remaining)}</td>` +
         `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-        `<td class="ops"><button class="btn link" type="button" data-edit-pay="${r.id}">编辑</button><button class="btn link danger" type="button" data-del-pay="${r.id}">删除</button></td></tr>`
+        childOps('pay', r.id) + `</tr>`
       );
     }).join('');
     const payCard = section('支付明细',
       `共 ${counts.payments || 0} 笔 · 支付金额合计 ¥${fmtNum(s.payment_total)} · 当前发票剩余合计 ¥${fmtNum(s.invoice_remaining_total)} · 当前库存金额 ¥${fmtNum(s.stock_remaining)}`,
-      `<button class="btn primary sm" type="button" data-act="new-pay">${ico('plus')}新增支付</button>`,
+      canAdd ? `<button class="btn primary sm" type="button" data-act="new-pay">${ico('plus')}新增支付</button>` : '',
       tbl(`<th class="w-idx">序号</th><th>支付时间</th><th>收款公司名称</th><th>关联成本发票销售单位（说明）</th><th class="num">支付金额</th><th class="num">发票剩余金额</th><th class="num">库存金额</th><th>备注</th><th class="right">操作</th>`,
         payRows, '还没有支付记录，点击“新增支付”录入；收款单位为该项目成本票销售单位以外的单位时，请勾选关联对应的成本发票销售单位')
     );
@@ -375,11 +389,11 @@
       `<td class="num">${fmtNum(r.management_fee)}</td><td class="num">${fmtNum(r.tax_fee)}</td>` +
       `<td class="num">${fmtNum(r.other_fee)}</td><td class="num strong">${fmtNum(r.total)}</td>` +
       `<td class="small muted">${esc(r.remark) || '—'}</td>` +
-      `<td class="ops"><button class="btn link" type="button" data-edit-fee="${r.id}">编辑</button><button class="btn link danger" type="button" data-del-fee="${r.id}">删除</button></td></tr>`
+      childOps('fee', r.id) + `</tr>`
     ).join('');
     const feeCard = section('收费情况明细',
       `共 ${counts.fees || 0} 笔 · 收费合计 ¥${fmtNum(s.fee_total)}`,
-      `<button class="btn primary sm" type="button" data-act="new-fee">${ico('plus')}新增收费</button>`,
+      canAdd ? `<button class="btn primary sm" type="button" data-act="new-fee">${ico('plus')}新增收费</button>` : '',
       tbl(`<th class="w-idx">序号</th><th>时间</th><th class="num">管理费</th><th class="num">税金</th><th class="num">其它</th><th class="num">合计</th><th>备注</th><th class="right">操作</th>`,
         feeRows, '还没有收费记录，点击“新增收费”录入')
     );
@@ -392,7 +406,11 @@
       state.detail = null;
       loadList(container);
     });
-    container.querySelector('[data-act="edit-remark"]').addEventListener('click', () => {
+    const bindAct = (name, fn) => {
+      const b = container.querySelector(`[data-act="${name}"]`);
+      if (b) b.addEventListener('click', fn);
+    };
+    bindAct('edit-remark', () => {
       formModal({
         title: '编辑项目备注', size: 'md',
         html: `<div class="field"><label>备注</label><input class="input" name="remark" value="${esc(st.remark || '')}" maxlength="300" placeholder="项目备注信息，可留空"></div>`,
@@ -408,15 +426,15 @@
       App.download('/api/export/biz/settlements' + qs({ company_id: App.state.companyId, id: state.sid }))
         .catch((e) => toast(e.message || '导出失败', 'err'));
     });
-    container.querySelector('[data-act="del-project"]').addEventListener('click', () => deleteProject(container, st, true));
+    bindAct('del-project', () => deleteProject(container, st, true));
 
-    container.querySelector('[data-act="new-inv"]').addEventListener('click', () => openInvoiceModal(container, null));
-    container.querySelector('[data-act="recog-inv"]').addEventListener('click', () => openRecognize(container, 'out'));
-    container.querySelector('[data-act="new-rec"]').addEventListener('click', () => openReceiptModal(container, null));
-    container.querySelector('[data-act="new-cost"]').addEventListener('click', () => openCostModal(container, null));
-    container.querySelector('[data-act="recog-cost"]').addEventListener('click', () => openRecognize(container, 'in'));
-    container.querySelector('[data-act="new-pay"]').addEventListener('click', () => openPaymentModal(container, null, suppliers));
-    container.querySelector('[data-act="new-fee"]').addEventListener('click', () => openFeeModal(container, null));
+    bindAct('new-inv', () => openInvoiceModal(container, null));
+    bindAct('recog-inv', () => openRecognize(container, 'out'));
+    bindAct('new-rec', () => openReceiptModal(container, null));
+    bindAct('new-cost', () => openCostModal(container, null));
+    bindAct('recog-cost', () => openRecognize(container, 'in'));
+    bindAct('new-pay', () => openPaymentModal(container, null, suppliers));
+    bindAct('new-fee', () => openFeeModal(container, null));
 
     const delChild = (headers) => doubleConfirmDelete(Object.assign({
       onConfirm: async () => {
