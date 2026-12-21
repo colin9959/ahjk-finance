@@ -71,6 +71,9 @@
     lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
     shield: '<path d="M12 3.5 5 6.2v5.4c0 4.2 2.9 7.4 7 8.9 4.1-1.5 7-4.7 7-8.9V6.2z"/><path d="M9.2 12l2.1 2.1 3.8-4"/>',
     cloud: '<path d="M7.5 18.5h9.3a3.7 3.7 0 0 0 .7-7.35 5.6 5.6 0 0 0-10.85-1.2A4.3 4.3 0 0 0 7.5 18.5z"/><path d="M12 15.5v-5M9.8 12.4 12 10.2l2.2 2.2"/>',
+    stamp: '<path d="M5 4.5h14v15H5z"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/><path d="M16.2 15.2l1.4 1.4 2.2-2.4"/>',
+    send: '<path d="M4 11.5 20 5l-6.5 15-2.6-6.4z"/><path d="M10.9 13.6 20 5"/>',
+    inbox: '<path d="M4 13.5 6.2 5.5h11.6L20 13.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M4 13.5h4.5l1.2 2.2h4.6l1.2-2.2H20"/>',
   };
   function ico(name, size) {
     const body = ICONS[name] || ICONS.info;

@@ -18,6 +18,7 @@ USERNAME_MIN, USERNAME_MAX = 2, 32
 SESSION_DAYS = 30
 
 # 可分配权限的模块（顺序即前端展示顺序）
+# public=True：所有登录用户默认开通（审批模块：所有人可发起申请，不随用户权限勾选变化）
 PERMISSION_MODULES = [
     {"key": "ledger", "name": "流水表", "dept": "finance"},
     {"key": "reimburse", "name": "报销登记", "dept": "finance"},
@@ -27,12 +28,20 @@ PERMISSION_MODULES = [
     {"key": "collections", "name": "项目回款统计", "dept": "finance"},
     {"key": "guarantee", "name": "保证金查询", "dept": "finance"},
     {"key": "summary", "name": "汇总查询统计", "dept": "finance"},
+    {"key": "approval_payment", "name": "付款申请", "dept": "finance", "public": True},
+    {"key": "approval_invoice", "name": "开票申请", "dept": "finance", "public": True},
+    {"key": "approval_deposit", "name": "保证金申请", "dept": "finance", "public": True},
     {"key": "biz_settlement", "name": "合作项目结算", "dept": "business"},
     {"key": "warehouse", "name": "仓管台账", "dept": "general"},
     {"key": "certificates", "name": "证书统计", "dept": "general"},
+    {"key": "approval_purchase", "name": "采购申请", "dept": "purchase", "public": True},
 ]
 MODULE_KEYS = [m["key"] for m in PERMISSION_MODULES]
 MODULE_NAMES = {m["key"]: m["name"] for m in PERMISSION_MODULES}
+PUBLIC_MODULE_KEYS = [m["key"] for m in PERMISSION_MODULES if m.get("public")]
+
+# 普通用户所属部门（可多选），职务可自定义填写
+DEPARTMENTS = ["综合部", "财务部", "采购部", "工程部", "经营部"]
 
 # 无需登录即可访问的接口
 PUBLIC_API = {
@@ -45,23 +54,55 @@ PUBLIC_API = {
 
 
 def _user_permissions(conn, row):
-    """返回该用户可访问的模块 key 列表（管理员拥有全部模块）。"""
+    """返回该用户可访问的模块 key 列表（管理员拥有全部模块；审批模块所有登录用户默认开通）。"""
     if not row:
         return []
     if row["role"] == "admin":
         return list(MODULE_KEYS)
     rows = conn.execute("SELECT module_key FROM user_permissions WHERE user_id=?", (row["id"],)).fetchall()
-    got = {r["module_key"] for r in rows}
+    got = {r["module_key"] for r in rows} | set(PUBLIC_MODULE_KEYS)
     return [k for k in MODULE_KEYS if k in got]
+
+
+def _user_departments(conn, uid):
+    """返回用户所属部门列表（按固定顺序）。"""
+    try:
+        rows = conn.execute("SELECT dept FROM user_departments WHERE user_id=?", (uid,)).fetchall()
+    except Exception:
+        return []
+    got = {r["dept"] for r in rows}
+    return [d for d in DEPARTMENTS if d in got]
+
+
+def _norm_departments(raw):
+    """规范化部门多选：支持列表或逗号分隔字符串，仅保留五个法定部门，去重并按固定顺序排列。"""
+    if isinstance(raw, str):
+        raw = [x for x in raw.replace("，", ",").split(",")]
+    if not isinstance(raw, list):
+        return []
+    got = set()
+    for x in raw:
+        s = str(x or "").strip()
+        if s in DEPARTMENTS:
+            got.add(s)
+    return [d for d in DEPARTMENTS if d in got]
+
+
+def _norm_title(raw):
+    s = str(raw or "").strip()
+    return s[:40]
 
 
 def _user_public(conn, row):
     if not row:
         return None
+    keys = row.keys() if hasattr(row, "keys") else []
     return {
         "id": row["id"],
         "username": row["username"],
         "role": row["role"],
+        "title": (row["title"] if "title" in keys else "") or "",
+        "departments": _user_departments(conn, row["id"]),
         "permissions": _user_permissions(conn, row),
     }
 
@@ -155,6 +196,12 @@ def _permission_for(path, method):
         return ("admin", "")
     if path.startswith("/api/biz") or path.startswith("/api/export/biz"):
         return ("perm", "biz_settlement")
+    if path.startswith("/api/approval-workflows") or path.startswith("/api/approval-workflow"):
+        return ("admin", "")
+    if (path.startswith("/api/approvals") or path.startswith("/api/export/approvals")
+            or path.startswith("/api/payees")):
+        # 审批模块：所有人可发起与查看；审批人配置等管理操作在路由内部校验管理员身份
+        return ("any", "")
     if path.startswith("/api/warehouse") or path.startswith("/api/export/warehouse"):
         return ("perm", "warehouse")
     if path.startswith("/api/certificates") or path.startswith("/api/export/certificates"):
@@ -231,6 +278,7 @@ def auth_status():
         authenticated=bool(row),
         user=user,
         modules=PERMISSION_MODULES,
+        departments=DEPARTMENTS,
     )
 
 
@@ -319,7 +367,7 @@ def api_users():
             u["created_at"] = r["created_at"]
             u["updated_at"] = r["updated_at"]
             users.append(u)
-    return jsonify(ok=True, users=users, modules=PERMISSION_MODULES)
+    return jsonify(ok=True, users=users, modules=PERMISSION_MODULES, dept_options=DEPARTMENTS)
 
 
 @bp.post("/api/auth/users")
@@ -329,18 +377,22 @@ def api_user_create():
     pw = data.get("password")
     confirm = data.get("confirm") if data.get("confirm") is not None else pw
     permissions = _norm_permissions(data.get("permissions"))
+    departments = _norm_departments(data.get("departments"))
+    title = _norm_title(data.get("title"))
     with db_session() as conn:
         if conn.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
             raise ValueError(f"用户名“{username}”已存在")
         _check_new_password(pw, confirm)
         ts = now_str()
         cur = conn.execute(
-            "INSERT INTO users(username, password_hash, role, created_at, updated_at) VALUES (?,?,?,?,?)",
-            (username, generate_password_hash(pw, method=HASH_METHOD), "user", ts, ts),
+            "INSERT INTO users(username, password_hash, role, title, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+            (username, generate_password_hash(pw, method=HASH_METHOD), "user", title, ts, ts),
         )
         uid = cur.lastrowid
         for key in permissions:
             conn.execute("INSERT OR IGNORE INTO user_permissions(user_id, module_key) VALUES (?,?)", (uid, key))
+        for dept in departments:
+            conn.execute("INSERT OR IGNORE INTO user_departments(user_id, dept) VALUES (?,?)", (uid, dept))
         row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         user = _user_public(conn, row)
     return jsonify(ok=True, user=user)
@@ -353,10 +405,13 @@ def api_user_update(uid):
         row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         if not row:
             raise ValueError("用户不存在")
-        if row["role"] == "admin":
-            raise ValueError("管理员账号请在右上角账号菜单中修改密码")
         ts = now_str()
-        if data.get("password"):
+        is_admin = row["role"] == "admin"
+        if is_admin:
+            # 管理员账号只允许维护部门/职务，密码请在右上角账号菜单修改
+            if data.get("password") or "permissions" in data:
+                raise ValueError("管理员账号请在右上角账号菜单中修改密码")
+        if not is_admin and data.get("password"):
             pw = data.get("password")
             confirm = data.get("confirm") if data.get("confirm") is not None else pw
             _check_new_password(pw, confirm)
@@ -364,11 +419,18 @@ def api_user_update(uid):
                 "UPDATE users SET password_hash=?, updated_at=? WHERE id=?",
                 (generate_password_hash(pw, method=HASH_METHOD), ts, uid),
             )
-        if "permissions" in data:
+        if not is_admin and "permissions" in data:
             permissions = _norm_permissions(data.get("permissions"))
             conn.execute("DELETE FROM user_permissions WHERE user_id=?", (uid,))
             for key in permissions:
                 conn.execute("INSERT OR IGNORE INTO user_permissions(user_id, module_key) VALUES (?,?)", (uid, key))
+        if "departments" in data:
+            departments = _norm_departments(data.get("departments"))
+            conn.execute("DELETE FROM user_departments WHERE user_id=?", (uid,))
+            for dept in departments:
+                conn.execute("INSERT OR IGNORE INTO user_departments(user_id, dept) VALUES (?,?)", (uid, dept))
+        if "title" in data:
+            conn.execute("UPDATE users SET title=? WHERE id=?", (_norm_title(data.get("title")), uid))
         conn.execute("UPDATE users SET updated_at=? WHERE id=?", (ts, uid))
         row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         user = _user_public(conn, row)
@@ -384,6 +446,7 @@ def api_user_delete(uid):
         if row["role"] == "admin":
             raise ValueError("管理员账号不能删除")
         conn.execute("DELETE FROM user_permissions WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM user_departments WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM users WHERE id=?", (uid,))
     return jsonify(ok=True)
 
@@ -402,6 +465,7 @@ def reset_admin_password():
     """清空所有登录账号，下次启动时重新进入“初次设置账号密码”流程；业务数据不受影响。"""
     with db_session() as conn:
         conn.execute("DELETE FROM user_permissions")
+        conn.execute("DELETE FROM user_departments")
         conn.execute("DELETE FROM users")
     return True
 

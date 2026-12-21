@@ -221,8 +221,16 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'admin',
+    title TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+-- v1.3.6：用户所属部门（可多选：综合部 / 财务部 / 采购部 / 工程部 / 经营部）
+CREATE TABLE IF NOT EXISTS user_departments (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    dept TEXT NOT NULL,
+    PRIMARY KEY (user_id, dept)
 );
 
 CREATE TABLE IF NOT EXISTS supplier_flow_links (
@@ -534,6 +542,99 @@ CREATE TABLE IF NOT EXISTS project_flow_ignores (
     UNIQUE(company_id, flow_id)
 );
 CREATE INDEX IF NOT EXISTS idx_proj_ignore_flow ON project_flow_ignores(company_id, flow_id);
+
+-- =========================================================================
+-- v1.3.6：审批模块（付款申请 / 开票申请 / 保证金申请 / 采购申请）
+-- =========================================================================
+
+-- 收款单位 / 收款账户库（付款申请、保证金申请共用，支持模糊匹配后直接带出）
+CREATE TABLE IF NOT EXISTS payees (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL DEFAULT '',
+    bank TEXT NOT NULL DEFAULT '',
+    account_no TEXT NOT NULL DEFAULT '',
+    bank_city TEXT NOT NULL DEFAULT '',
+    branch TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payees_name ON payees(name);
+CREATE INDEX IF NOT EXISTS idx_payees_acct ON payees(account_no);
+
+-- 审批申请主表
+--   kind: payment(付款) / invoice(开票) / deposit(保证金) / purchase(采购)
+--   status: pending(审批中) / rejected(已退回) / processing(待办理) / done(已完成)
+--   data: JSON，存放各类型专有字段
+CREATE TABLE IF NOT EXISTS approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    no TEXT NOT NULL UNIQUE,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    project_code TEXT NOT NULL DEFAULT '',
+    project_name TEXT NOT NULL DEFAULT '',
+    dept TEXT NOT NULL DEFAULT '',
+    applicant_id INTEGER NOT NULL,
+    applicant_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    current_step INTEGER NOT NULL DEFAULT 1,
+    amount REAL NOT NULL DEFAULT 0,
+    account_id INTEGER NOT NULL DEFAULT 0,
+    account_label TEXT NOT NULL DEFAULT '',
+    payee_id INTEGER NOT NULL DEFAULT 0,
+    payee_name TEXT NOT NULL DEFAULT '',
+    payee_bank TEXT NOT NULL DEFAULT '',
+    payee_account_no TEXT NOT NULL DEFAULT '',
+    payee_bank_city TEXT NOT NULL DEFAULT '',
+    payee_branch TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL DEFAULT '{}',
+    handler_id INTEGER NOT NULL DEFAULT 0,
+    handler_name TEXT NOT NULL DEFAULT '',
+    handled_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_approvals_company ON approvals(company_id, kind, status);
+CREATE INDEX IF NOT EXISTS idx_approvals_applicant ON approvals(applicant_id);
+
+-- 审批步骤（按 seq 依次审批；任一不同意整单退回）
+CREATE TABLE IF NOT EXISTS approval_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    approval_id INTEGER NOT NULL REFERENCES approvals(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    node_name TEXT NOT NULL DEFAULT '',
+    approver_id INTEGER NOT NULL,
+    approver_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    comment TEXT NOT NULL DEFAULT '',
+    acted_at TEXT NOT NULL DEFAULT '',
+    UNIQUE(approval_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_approval_steps_appr ON approval_steps(approval_id, seq);
+CREATE INDEX IF NOT EXISTS idx_approval_steps_user ON approval_steps(approver_id, status);
+
+-- 审批附件（stage: apply 申请附件 / receipt 回单 / invoice 发票 / delivery 收货单）
+CREATE TABLE IF NOT EXISTS approval_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    approval_id INTEGER NOT NULL REFERENCES approvals(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL DEFAULT 'apply',
+    orig_name TEXT NOT NULL DEFAULT '',
+    stored_name TEXT NOT NULL DEFAULT '',
+    rel_path TEXT NOT NULL DEFAULT '',
+    mime TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    uploaded_by TEXT NOT NULL DEFAULT '',
+    uploaded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_approval_files_approval ON approval_files(approval_id);
+
+-- 各类型默认审批流程（管理员在「审批流程设置」中维护；发起时快照到 approval_steps）
+CREATE TABLE IF NOT EXISTS approval_workflows (
+    kind TEXT PRIMARY KEY,
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -697,11 +798,19 @@ def migrate_project_collections(conn: sqlite3.Connection):
     )
 
 
+def migrate_approval_v136(conn: sqlite3.Connection):
+    """v1.3.6：用户表增加「职务」列；已有数据库自动补列（新库在 SCHEMA 中已包含）。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "title" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
     cleanup_placeholder_invoices(conn)
     migrate_project_collections(conn)
+    migrate_approval_v136(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

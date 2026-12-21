@@ -18,9 +18,11 @@ from db import db_session, now_str
 from exports import multi_table_workbook, table_workbook
 from parsers import clean_text, normalize_name, parse_date, read_tabular, to_float
 from routes_attachments import attachments_by_owner, purge_owner_attachments, remove_files
+from routes_approval import todos_for_home
 from routes_auth import (
     MODULE_KEYS,
     PERMISSION_MODULES,
+    _user_departments,
     _user_permissions,
     current_user_row,
 )
@@ -1261,9 +1263,10 @@ def api_cert_export():
 # ===========================================================================
 
 DEPT_ORDER = [
-    {"key": "finance", "name": "财务部", "desc": "日常账务 · 项目与发票 · 统计与分析"},
+    {"key": "finance", "name": "财务部", "desc": "日常账务 · 项目与发票 · 统计与分析 · 付款/开票/保证金申请"},
     {"key": "business", "name": "业务部", "desc": "合作项目结算"},
     {"key": "general", "name": "综合部", "desc": "仓管台账 · 证书统计"},
+    {"key": "purchase", "name": "采购部", "desc": "采购申请 · 收货单办理"},
 ]
 
 
@@ -1316,6 +1319,15 @@ def api_home_overview():
                 "warn_items": cert["warn_items"][:8],
             }
 
+        # 审批待办：财务部待办（上传回单 / 发票）、采购部待办（申请人上传收货单）、待我审批
+        todos = todos_for_home(conn, cid, row)
+        user_public = {
+            "id": row["id"], "username": row["username"], "role": row["role"],
+            "title": (row["title"] if "title" in row.keys() else "") or "",
+            "departments": _user_departments(conn, row["id"]),
+            "permissions": list(MODULE_KEYS) if is_admin else perms,
+        }
+
     allowed = set(MODULE_KEYS) if is_admin else set(perms)
     departments = []
     for d in DEPT_ORDER:
@@ -1339,7 +1351,7 @@ def api_home_overview():
         ok=True,
         departments=departments,
         is_admin=is_admin,
-        user={"id": row["id"], "username": row["username"], "role": row["role"],
-              "permissions": list(MODULE_KEYS) if is_admin else perms},
+        user=user_public,
+        todos=todos,
         company_id=cid,
     )

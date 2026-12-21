@@ -13,14 +13,18 @@
     collections: { title: '项目回款统计', perm: 'collections', render: (c) => App.Pages.collections.render(c) },
     guarantee: { title: '保证金查询', perm: 'guarantee', render: (c) => App.Pages.guarantee.render(c) },
     summary: { title: '汇总查询统计', perm: 'summary', render: (c) => App.Pages.summary.render(c) },
+    approval_payment: { title: '付款申请', perm: 'approval_payment', render: (c) => App.Pages.approvalPayment.render(c) },
+    approval_invoice: { title: '开票申请', perm: 'approval_invoice', render: (c) => App.Pages.approvalInvoice.render(c) },
+    approval_deposit: { title: '保证金申请', perm: 'approval_deposit', render: (c) => App.Pages.approvalDeposit.render(c) },
     biz_settlement: { title: '合作项目结算', perm: 'biz_settlement', render: (c) => App.Pages.bizSettlement.render(c) },
     warehouse: { title: '仓管台账', perm: 'warehouse', render: (c) => App.Pages.warehouse.render(c) },
     certificates: { title: '证书统计', perm: 'certificates', render: (c) => App.Pages.certificates.render(c) },
+    approval_purchase: { title: '采购申请', perm: 'approval_purchase', render: (c) => App.Pages.approvalPurchase.render(c) },
     users: { title: '用户设置', perm: 'admin', render: (c) => App.Pages.users.render(c) },
     types: { title: '费用类型管理', perm: 'admin', render: (c) => renderTypes(c) },
   };
   const PAGE_ORDER = ['home', 'ledger', 'reimburse', 'projects', 'invoices', 'parties', 'collections', 'guarantee', 'summary',
-    'biz_settlement', 'warehouse', 'certificates', 'users', 'types'];
+    'approval_payment', 'approval_invoice', 'approval_deposit', 'biz_settlement', 'warehouse', 'certificates', 'approval_purchase', 'users', 'types'];
 
   let currentPage = '';
   let certAlertShowing = false;
@@ -167,17 +171,24 @@
       title: '使用说明',
       size: 'lg',
       html:
-        `<div class="notice info">${ico('info')}<div>本软件为「安徽交科 · 企业自用办公系统」，所有数据保存在 <code>data/finance.db</code>（SQLite）中，无需联网、不会上传。系统分为<b>财务部</b>、<b>业务部</b>、<b>综合部</b> 三个部门，管理员可在「用户设置」中为普通用户分配可访问的模块；可在右上角账号菜单 →「自动备份」中设置定时自动备份（本机目录，可选上传到自己的 WebDAV 网盘）。</div></div>` +
+        `<div class="notice info">${ico('info')}<div>本软件为「安徽交科 · 企业自用办公系统」，所有数据保存在 <code>data/finance.db</code>（SQLite）中，无需联网、不会上传。系统分为<b>财务部</b>、<b>业务部</b>、<b>综合部</b>、<b>采购部</b> 四个部门，管理员可在「用户设置」中为普通用户设置所属部门（可多选）与职务，并分配可访问的模块；可在右上角账号菜单 →「自动备份」中设置定时自动备份（本机目录，可选上传到自己的 WebDAV 网盘）。</div></div>` +
         `<div class="mini-title"><span>部门与模块</span><span class="line"></span></div>` +
         `<div class="help-steps">` +
-        `<div class="help-step"><div class="n">财务部</div><div class="t">日常账务 · 项目与发票 · 统计与分析</div><div class="d">流水表、报销登记、项目编码库、发票查询统计、供应商库、项目回款统计、保证金查询、汇总查询统计。延续原有记账与报表流程，首页显示各账户余额合计与保证金待退还金额。</div></div>` +
+        `<div class="help-step"><div class="n">财务部</div><div class="t">日常账务 · 项目与发票 · 统计与分析 · 审批</div><div class="d">流水表、报销登记、项目编码库、发票查询统计、供应商库、项目回款统计、保证金查询、汇总查询统计，以及付款申请、开票申请、保证金申请。审批全部通过后推送财务部首页待办办理并上传回单 / 发票。</div></div>` +
         `<div class="help-step"><div class="n">业务部</div><div class="t">合作项目结算</div><div class="d">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票 PDF / 税务局导出 Excel 识别，也可手动录入；数据独立保存，不写入财务部发票查询统计。可按项目编号查询并导出与《合作项目结算》同版式的 Excel。</div></div>` +
         `<div class="help-step"><div class="n">综合部</div><div class="t">仓管台账 · 证书统计</div><div class="d">仓管台账包含参数表、入库记录、出库记录、库存统计四个小模块，支持导入现有《仓库台账》Excel；出库记录可按项目编码查询与导出，四类数据均支持批量删除。证书统计分为公司证书与人员证书，记录有效期，到期前 6 个月开始预警，剩余 3 个月或已过期时每次进入证书统计栏目会弹窗提醒（仓管台账不弹窗）。</div></div>` +
+        `<div class="help-step"><div class="n">采购部</div><div class="t">采购申请 · 收货单办理</div><div class="d">所有人可发起采购申请，按管理员配置的审批流程逐人审批；全部同意后推送至首页采购部该笔采购申请人待办，办理并上传收货单后完成。审批完成后支持打印与导出 PDF。</div></div>` +
         `</div>` +
+        `<div class="mini-title"><span>审批模块</span><span class="line"></span></div>` +
+        `<ul class="help-list">` +
+        `<li><b>发起与审批：</b>付款申请、开票申请、保证金申请、采购申请对所有登录用户开放；按管理员在「审批流程设置」中配置的流程逐人审批（管理员发起时还可单独调整本单审批人），同意后流转至下一位，任一人退回则整单退回申请人（可修改后重新提交），最后一位同意后审批结束。</li>` +
+        `<li><b>办理待办：</b>财务类申请（付款 / 开票 / 保证金）审批结束后推送到财务部人员首页「财务部待办事项」，由财务部人员上传回单（<code>附件/财务/[项目编码]/付款/回单/[当天日期]</code>）或发票（<code>附件/财务/[项目编码]/开票/[当天日期]</code>）、保证金回单（<code>附件/财务/保证金/[项目名称]/[当天日期]</code>）；采购申请推送到首页采购部申请人的待办，上传收货单（<code>附件/采购/[项目编码]/[采购内容]/收货单/[当天日期]</code>）。</li>` +
+        `<li><b>打印与导出：</b>审批全部通过后，详情内可打印 / 导出 PDF（单张审批单，版式参照《审批格式》模板），列表页可按筛选条件导出 Excel。</li>` +
+        `</ul>` +
         `<div class="mini-title"><span>首页与账号</span><span class="line"></span></div>` +
         `<ul class="help-list">` +
-        `<li><b>首页概览：</b>登录后默认显示部门卡片与概览——财务部显示账户余额合计、保证金待退还金额；业务部不显示概览；综合部显示证书数量与临期预警。</li>` +
-        `<li><b>管理员账号：</b>首次进入系统时可自定义管理员用户名（留空默认「安徽交科」）并设置密码；管理员可新增普通用户，并为普通用户勾选可访问的模块，未勾选的模块菜单会隐藏且接口会拒绝访问。</li>` +
+        `<li><b>首页概览：</b>登录后默认显示部门卡片、待办与概览——财务部显示账户余额合计、保证金待退还金额与财务部待办事项；采购部显示采购部待办事项；综合部显示证书数量与临期预警；另有「待我审批」待办列表。</li>` +
+        `<li><b>管理员账号：</b>首次进入系统时可自定义管理员用户名（留空默认「安徽交科」）并设置密码；管理员可新增普通用户，设置所属部门（可多选）与职务，并勾选可访问的模块；审批模块默认对所有登录用户开放。</li>` +
         `<li><b>普通用户：</b>只能看到管理员分配的部门与模块，首页只显示有权限的部门卡片；可在右上角账号菜单修改自己的登录密码。</li>` +
         `</ul>` +
         `<div class="mini-title"><span>常见问题</span><span class="line"></span></div>` +

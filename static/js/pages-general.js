@@ -1138,11 +1138,12 @@
   // =====================================================================
   // 系统管理 · 用户设置（仅管理员）
   // =====================================================================
-  const U = { users: null, modules: null };
-  const DEPT_LABEL = { finance: '财务部', business: '业务部', general: '综合部' };
+  const U = { users: null, modules: null, deptOptions: [] };
+  const DEPT_LABEL = { finance: '财务部', business: '业务部', general: '综合部', purchase: '采购部' };
+  const DEFAULT_DEPTS = ['综合部', '财务部', '采购部', '工程部', '经营部'];
   let usersSeq = 0;
 
-  function usersReset() { usersSeq++; U.users = null; U.modules = null; }
+  function usersReset() { usersSeq++; U.users = null; U.modules = null; U.deptOptions = []; }
 
   async function loadUsers(container) {
     const my = ++usersSeq;
@@ -1157,6 +1158,7 @@
     if (my !== usersSeq) return;
     U.users = d.users || [];
     U.modules = d.modules || [];
+    U.deptOptions = (d.dept_options && d.dept_options.length) ? d.dept_options : DEFAULT_DEPTS.slice();
     paintUsers(container);
   }
 
@@ -1173,16 +1175,16 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">系统管理</span>用户设置</div>` +
-      `<div class="page-desc">管理员可新增普通用户，并为普通用户勾选可访问的模块；未开通的模块在侧栏隐藏，接口也会拒绝访问。管理员账号拥有全部模块权限，密码请在右上角账号菜单中修改。</div></div>` +
+      `<div class="page-desc">管理员可新增普通用户，设置<b>所属部门（可多选）</b>与<b>职务</b>，并为普通用户勾选可访问的模块；未开通的模块在侧栏隐藏，接口也会拒绝访问。审批模块（付款/开票/保证金/采购申请）默认对所有登录用户开放。管理员账号拥有全部模块权限，密码请在右上角账号菜单中修改。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-users-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn primary" type="button" data-users-act="new">${ico('plus')}新增普通用户</button>` +
       `</div></div>`;
     const notice = noticeHtml('info',
-      `系统首次进入时可自定义管理员账号与密码（留空默认「安徽交科」）。普通用户只能看到管理员分配的部门与模块，首页只展示有权限的部门概览；权限修改后即时生效。`);
+      `部门可选：${(U.deptOptions.length ? U.deptOptions : DEFAULT_DEPTS).join('、')}（可多选）；职务可自定义填写，用于审批流程与首页展示。普通用户只能看到管理员分配的部门与模块，首页只展示有权限的部门概览与待办（财务部待办仅推送给管理员或所属部门含「财务部」的用户）；权限修改后即时生效。`);
     const tableHtml =
       `<div class="table-wrap"><table class="tbl"><thead><tr>` +
-      `<th class="w-idx">序号</th><th>用户名</th><th>角色</th><th>可访问模块</th><th>创建时间</th><th>更新时间</th><th class="right">操作</th>` +
+      `<th class="w-idx">序号</th><th>用户名</th><th>角色</th><th>部门 / 职务</th><th>可访问模块</th><th>创建时间</th><th>更新时间</th><th class="right">操作</th>` +
       `</tr></thead><tbody>` +
       users.map((u, i) => {
         const isAdmin = u.role === 'admin';
@@ -1192,18 +1194,23 @@
           : (names.length
               ? `<div class="user-perm-badges">` + names.map((n) => `<span class="badge outline">${esc(n)}</span>`).join('') + `</div>`
               : `<span class="muted small">未分配模块</span>`);
+        const deptChips = (u.departments || []).length
+          ? `<div class="user-dept-badges">` + (u.departments || []).map((dp) => `<span class="badge blue">${esc(dp)}</span>`).join('') + `</div>`
+          : `<span class="muted small">未设置部门</span>`;
+        const titleText = u.title ? `<div class="small user-title">${esc(u.title)}</div>` : `<div class="small muted">未填写职务</div>`;
         return (
           `<tr>` +
           `<td class="num dim">${i + 1}</td>` +
           `<td><span class="strong" style="font-weight:600">${esc(u.username)}</span></td>` +
           `<td><span class="badge ${isAdmin ? 'gold' : 'neutral'}">${isAdmin ? '管理员' : '普通用户'}</span></td>` +
+          `<td>${deptChips}${titleText}</td>` +
           `<td>${chips}</td>` +
           `<td class="small muted nowrap">${esc((u.created_at || '').slice(0, 16))}</td>` +
           `<td class="small muted nowrap">${esc((u.updated_at || '').slice(0, 16))}</td>` +
           `<td class="ops">` +
           (isAdmin
-            ? `<span class="small muted">右上角修改密码</span>`
-            : `<button class="btn link" type="button" data-user-edit="${u.id}">编辑权限 / 重置密码</button><button class="btn link danger" type="button" data-user-del="${u.id}">删除</button>`) +
+            ? `<button class="btn link" type="button" data-user-edit="${u.id}">编辑部门 / 职务</button><span class="small muted" style="margin-left:10px">密码在右上角修改</span>`
+            : `<button class="btn link" type="button" data-user-edit="${u.id}">编辑用户</button><button class="btn link danger" type="button" data-user-del="${u.id}">删除</button>`) +
           `</td></tr>`
         );
       }).join('') +
@@ -1233,10 +1240,13 @@
 
   function openUserModal(container, rec) {
     const isEdit = !!rec;
+    const isAdminRow = isEdit && rec.role === 'admin';
     const mods = U.modules || [];
+    const deptOpts = U.deptOptions && U.deptOptions.length ? U.deptOptions : DEFAULT_DEPTS;
     const has = new Set(isEdit ? (rec.permissions || []) : []);
-    const groups = ['finance', 'business', 'general'].map((dept) => {
-      const arr = mods.filter((m) => m.dept === dept);
+    const hasDept = new Set(isEdit ? (rec.departments || []) : []);
+    const groups = isAdminRow ? '' : ['finance', 'business', 'general', 'purchase'].map((dept) => {
+      const arr = mods.filter((m) => m.dept === dept && !m.public);
       if (!arr.length) return '';
       return (
         `<div class="perm-group"><div class="perm-group-title">${DEPT_LABEL[dept] || dept}</div><div class="perm-list">` +
@@ -1244,36 +1254,57 @@
         `</div></div>`
       );
     }).join('');
+    const permSection = isAdminRow ? '' : (
+      `<div class="mini-title"><span>可访问模块</span><span class="line"></span></div>` +
+      `<div class="perm-groups">${groups}</div>` +
+      `<div class="hint" style="margin-top:8px">勾选后该普通用户可访问对应模块；未勾选的模块不会出现在其侧栏中，直接调用接口也会被拒绝。审批模块（付款申请 / 开票申请 / 保证金申请 / 采购申请）默认对所有登录用户开放，无需勾选。管理员默认拥有全部模块。</div>`
+    );
+    const deptChecks = deptOpts.map((dp) =>
+      `<label class="check-line"><input type="checkbox" name="dept" value="${esc(dp)}" ${hasDept.has(dp) ? 'checked' : ''}> ${esc(dp)}</label>`
+    ).join('');
     formModal({
-      title: isEdit ? `编辑用户 · ${esc(rec.username)}` : '新增普通用户', size: 'lg',
+      title: isEdit ? (isAdminRow ? '编辑管理员部门 / 职务' : `编辑用户 · ${esc(rec.username)}`) : '新增普通用户', size: 'lg',
       html:
+        (isAdminRow
+          ? `<div class="notice info">${ico('info')}<div>管理员账号的用户名与密码请在右上角账号菜单中修改；此处可设置管理员的所属部门与职务。</div></div>`
+          : `<div class="form-grid">` +
+            `<div class="field"><label class="req">用户名</label><input class="input" name="username" value="${esc(isEdit ? rec.username : '')}" ${isEdit ? 'disabled' : ''} maxlength="32" placeholder="2–32 个字符，不含空格" autocomplete="off"></div>` +
+            `<div class="field"><label>${isEdit ? '重置登录密码（留空不修改）' : '登录密码'}</label><input class="input" type="password" name="password" maxlength="64" placeholder="至少 6 位" autocomplete="new-password"></div>` +
+            `<div class="field"><label>确认密码</label><input class="input" type="password" name="confirm" maxlength="64" placeholder="再输入一次密码" autocomplete="new-password"></div>` +
+            `</div>`) +
+        `<div class="mini-title"><span>部门与职务</span><span class="line"></span></div>` +
         `<div class="form-grid">` +
-        `<div class="field"><label class="req">用户名</label><input class="input" name="username" value="${esc(isEdit ? rec.username : '')}" ${isEdit ? 'disabled' : ''} maxlength="32" placeholder="2–32 个字符，不含空格" autocomplete="off"></div>` +
-        `<div class="field"><label>${isEdit ? '重置登录密码（留空不修改）' : '登录密码'}</label><input class="input" type="password" name="password" maxlength="64" placeholder="至少 6 位" autocomplete="new-password"></div>` +
-        `<div class="field"><label>确认密码</label><input class="input" type="password" name="confirm" maxlength="64" placeholder="再输入一次密码" autocomplete="new-password"></div>` +
+        `<div class="field span-2"><label>所属部门（可多选）</label><div class="dept-checks">${deptChecks}</div><div class="hint">可同时属于多个部门（如 财务部 + 采购部）；财务部待办仅推送给管理员或所属部门含「财务部」的用户。</div></div>` +
+        `<div class="field"><label>职务</label><input class="input" name="title" maxlength="40" value="${esc(isEdit ? rec.title || '' : '')}" placeholder="可自定义填写，如 出纳 / 项目经理 / 总经理"><div class="hint">最多 40 个字符</div></div>` +
         `</div>` +
-        `<div class="mini-title"><span>可访问模块</span><span class="line"></span></div>` +
-        `<div class="perm-groups">${groups}</div>` +
-        `<div class="hint" style="margin-top:8px">勾选后该普通用户可访问对应模块；未勾选的模块不会出现在其侧栏中，直接调用接口也会被拒绝。管理员默认拥有全部模块。</div>`,
+        permSection,
       submitText: isEdit ? '保存修改' : '创建用户',
       onSubmit: async (m) => {
-        const pw = m.el.querySelector('[name="password"]').value;
-        const confirmPw = m.el.querySelector('[name="confirm"]').value;
-        const perms = Array.from(m.el.querySelectorAll('input[name="perm"]:checked')).map((x) => x.value);
+        const departments = Array.from(m.el.querySelectorAll('input[name="dept"]:checked')).map((x) => x.value);
+        const title = fieldVal(m.el, 'title');
+        const pwEl = m.el.querySelector('[name="password"]');
+        const cfEl = m.el.querySelector('[name="confirm"]');
+        const pw = pwEl ? pwEl.value : '';
+        const confirmPw = cfEl ? cfEl.value : '';
         if (pw || confirmPw) {
           if (pw.length < 6) throw new Error('密码至少 6 位');
           if (pw !== confirmPw) throw new Error('两次输入的密码不一致');
         }
-        if (isEdit) {
-          const payload = { permissions: perms };
+        if (isAdminRow) {
+          await api('/api/auth/users/' + rec.id, { method: 'PUT', body: { departments, title } });
+          toast('管理员部门 / 职务已更新', 'ok');
+        } else if (isEdit) {
+          const perms = Array.from(m.el.querySelectorAll('input[name="perm"]:checked')).map((x) => x.value);
+          const payload = { permissions: perms, departments, title };
           if (pw) { payload.password = pw; payload.confirm = confirmPw; }
           await api('/api/auth/users/' + rec.id, { method: 'PUT', body: payload });
-          toast('用户权限已更新', 'ok');
+          toast('用户信息已更新', 'ok');
         } else {
           const username = fieldVal(m.el, 'username');
           if (!username) throw new Error('请填写用户名');
           if (!pw) throw new Error('请设置登录密码');
-          await api('/api/auth/users', { method: 'POST', body: { username, password: pw, confirm: confirmPw, permissions: perms } });
+          const perms = Array.from(m.el.querySelectorAll('input[name="perm"]:checked')).map((x) => x.value);
+          await api('/api/auth/users', { method: 'POST', body: { username, password: pw, confirm: confirmPw, permissions: perms, departments, title } });
           toast('普通用户已创建', 'ok');
         }
         await loadUsers(container);
