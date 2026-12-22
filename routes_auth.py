@@ -38,6 +38,8 @@ PERMISSION_MODULES = [
     {"key": "approval_deposit", "name": "保证金申请", "dept": "finance", "public": True},
     {"key": "guarantee", "name": "保证金查询", "dept": "finance"},
     {"key": "ledger", "name": "流水表", "dept": "finance"},
+    # v1.4.2：财务部新增借账还款明细表（11），其后编号顺延（汇总 12、采购申请 13、招投标 14、合作项目结算 15、仓管 16、证书 17）
+    {"key": "loans", "name": "借账还款明细表", "dept": "finance"},
     {"key": "summary", "name": "汇总查询统计", "dept": "finance"},
     # v1.3.9：采购申请归属工程部（dept 键沿用 purchase 以兼容既有权限与接口），排在财务部之后（12）
     {"key": "approval_purchase", "name": "采购申请", "dept": "purchase", "public": True},
@@ -402,6 +404,7 @@ _CREATE_PATH_RE = [
         r"^/api/certificates/(company|person)$", r"^/api/certificates/person/batch-create$",
         r"^/api/collections/receipts/manual$",
         r"^/api/bids$", r"^/api/bids/import/commit$",
+        r"^/api/loans/borrows$", r"^/api/loans/repayments$",
     )
 ]
 
@@ -512,6 +515,8 @@ def _permission_for(path, method):
         return ("perm", "parties")
     if path.startswith("/api/collections") or path.startswith("/api/export/collections"):
         return ("perm", "collections")
+    if path.startswith("/api/loans") or path.startswith("/api/export/loans"):
+        return ("perm", "loans")
     if path.startswith("/api/deposits") or path.startswith("/api/export/deposits"):
         return ("perm", "guarantee")
     if path.startswith("/api/summary") or path.startswith("/api/export/summary"):

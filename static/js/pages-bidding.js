@@ -100,9 +100,15 @@
       );
     } else {
       tableHtml =
-        `<div class="table-wrap"><table class="tbl"><thead><tr>` +
+        `<div class="table-wrap"><table class="tbl tbl-bids">` +
+        `<colgroup>` +
+        `<col style="width:28px"><col style="width:74px"><col style="width:46px"><col>` +
+        `<col style="width:44px"><col style="width:74px"><col style="width:80px"><col style="width:80px"><col style="width:52px"><col style="width:74px"><col style="width:66px">` +
+        `<col style="width:44px"><col style="width:44px"><col style="width:44px"><col style="width:44px"><col style="width:56px"><col style="width:58px">` +
+        `</colgroup>` +
+        `<thead><tr>` +
         `<th class="w-idx">序号</th><th>日期</th><th>时间</th><th>项目名称</th><th>区域</th><th>业主单位</th>` +
-        `<th class="num">控制价</th><th class="num">中标价</th><th>是否参与</th><th>投标单位</th><th>中标单位</th>` +
+        `<th class="num">控制价</th><th class="num">中标价</th><th class="center">是否参与</th><th>投标单位</th><th>中标单位</th>` +
         `<th class="num">报名费</th><th class="num">保函费</th><th class="num">标书费</th><th class="num">资质费</th><th>备注</th><th class="right">操作</th>` +
         `</tr></thead><tbody>` +
         pg.rows.map((r, i) =>
@@ -111,13 +117,13 @@
           `<td class="mono nowrap">${esc(r.date || '—')}</td>` +
           `<td class="mono nowrap">${esc(r.time || '—')}</td>` +
           `<td class="wrap"><div class="cell-2line" title="${esc(r.project_name || '')}">${esc(r.project_name || '—')}</div></td>` +
-          `<td class="nowrap">${esc(r.region || '—')}</td>` +
-          `<td class="wrap small">${esc(r.owner_unit || '—')}</td>` +
+          `<td class="nowrap"><div class="ellipsis" title="${esc(r.region || '')}">${esc(r.region || '—')}</div></td>` +
+          `<td class="wrap small"><div class="cell-2line" title="${esc(r.owner_unit || '')}">${esc(r.owner_unit || '—')}</div></td>` +
           moneyCell(r.control_price) +
           moneyCell(r.bid_price) +
-          `<td class="nowrap">${r.participated ? `<span class="badge ${r.participated === '是' ? 'green' : (r.participated === '否' ? 'neutral' : 'gold')}">${esc(r.participated)}</span>` : '<span class="num-zero">—</span>'}</td>` +
-          `<td class="wrap small">${esc(r.bidder_unit || '—')}</td>` +
-          `<td class="wrap small">${esc(r.winner_unit || '—')}</td>` +
+          `<td class="nowrap center">${r.participated ? `<span class="badge ${r.participated === '是' ? 'green' : (r.participated === '否' ? 'neutral' : 'gold')}">${esc(r.participated)}</span>` : '<span class="num-zero">—</span>'}</td>` +
+          `<td class="wrap small"><div class="cell-2line" title="${esc(r.bidder_unit || '')}">${esc(r.bidder_unit || '—')}</div></td>` +
+          `<td class="wrap small"><div class="cell-2line" title="${esc(r.winner_unit || '')}">${esc(r.winner_unit || '—')}</div></td>` +
           moneyCell(r.signup_fee) + moneyCell(r.guarantee_fee) + moneyCell(r.bid_doc_fee) + moneyCell(r.qualification_fee) +
           `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.remark || '')}">${esc(r.remark || '—')}</div></td>` +
           `<td class="ops">${canEdit ? `<button class="btn link" type="button" data-edit="${r.id}">编辑</button>` : ''}` +

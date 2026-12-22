@@ -101,7 +101,14 @@
     const canAdd = App.canAdd('projects');
     const canEdit = App.canEdit('projects');
     const canDelete = App.canDelete('projects');
-    const totalAmount = list.reduce((s, p) => s + Number(p.contract_amount || 0), 0);
+    // 统计口径：均不含 AHJK 开头的编码（如 AHJK001）；A / B 开头为自营，C 开头为合作
+    const statList = list.filter((p) => !/^AHJK/i.test(String(p.code || '').trim()));
+    const selfOps = statList.filter((p) => /^[AB]/i.test(String(p.code || '').trim()));
+    const coop = statList.filter((p) => /^C/i.test(String(p.code || '').trim()));
+    const sumAmount = (arr) => arr.reduce((s, p) => s + Number(p.contract_amount || 0), 0);
+    const totalAmount = sumAmount(statList);
+    const selfAmount = sumAmount(selfOps);
+    const coopAmount = sumAmount(coop);
     const pg = App.paginate('projects', list);
     const pageRows = pg.rows;
     let table;
@@ -131,9 +138,13 @@
         `</tbody></table></div>` + App.pagerHtml(pg);
     }
     host.innerHTML =
-      `<div class="stat-row" style="grid-template-columns:repeat(auto-fit,minmax(180px,240px))">` +
-      `<div class="stat-card"><div class="label">项目数量</div><div class="value">${list.length}<small> 个</small></div><div class="sub">当前筛选范围</div></div>` +
+      `<div class="stat-row" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">` +
+      `<div class="stat-card"><div class="label">项目数量</div><div class="value">${statList.length}<small> 个</small></div><div class="sub">当前筛选范围，不含 AHJK001</div></div>` +
       `<div class="stat-card balance"><div class="label">合同金额合计</div><div class="value"><small>¥</small>${fmtNum(totalAmount)}</div><div class="sub">已填写合同金额的项目</div></div>` +
+      `<div class="stat-card"><div class="label">自营项目合同数量</div><div class="value">${selfOps.length}<small> 个</small></div><div class="sub">A / B 开头编号</div></div>` +
+      `<div class="stat-card balance"><div class="label">自营合同金额合计</div><div class="value"><small>¥</small>${fmtNum(selfAmount)}</div><div class="sub">A / B 开头编号</div></div>` +
+      `<div class="stat-card"><div class="label">合作项目数量</div><div class="value">${coop.length}<small> 个</small></div><div class="sub">C 开头编号</div></div>` +
+      `<div class="stat-card balance"><div class="label">合作项目合同金额合计</div><div class="value"><small>¥</small>${fmtNum(coopAmount)}</div><div class="sub">C 开头编号</div></div>` +
       `</div>` +
       `<div class="card">${table}</div>`;
     App.bindPager(host, 'projects', () => paintProjectsDyn(container));

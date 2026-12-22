@@ -603,7 +603,7 @@ def _proj_key(code) -> str:
 
 
 def _project_label(conn, cid, code):
-    """项目名称：先查项目编码库，再查销售发票上的工程名称。"""
+    """项目名称：先查项目编码库，再查销售发票上的工程名称（全部公司）。"""
     code = _proj_key(code)
     if not code:
         return "未分配项目"
@@ -611,23 +611,23 @@ def _project_label(conn, cid, code):
     if row and (row["name"] or "").strip():
         return row["name"]
     row = conn.execute(
-        "SELECT project_name FROM invoices_out WHERE company_id=? AND project_code=? "
+        "SELECT project_name FROM invoices_out WHERE project_code=? "
         "AND TRIM(COALESCE(project_name,''))<>'' ORDER BY id LIMIT 1",
-        (cid, code),
+        (code,),
     ).fetchone()
     return (row["project_name"] if row else "") or ""
 
 
-def _all_out_invoices(conn, cid):
-    """本公司销售发票 + 本公司收入流水（自动匹配只在本公司收入流水中进行）。"""
+def _all_out_invoices(conn, cid=None):
+    """全部公司的销售发票 + 全部公司的收入流水（v1.4.2 起项目回款统计不区分公司、合并统计）。"""
     invs = [dict(r) for r in conn.execute(
-        "SELECT * FROM invoices_out WHERE company_id=? ORDER BY date ASC, id ASC", (cid,)).fetchall()]
+        "SELECT i.*, c.name AS company_name FROM invoices_out i "
+        "LEFT JOIN companies c ON c.id=i.company_id ORDER BY i.date ASC, i.id ASC").fetchall()]
     flows = []
     for r in conn.execute(
         """SELECT t.*, a.bank_name, a.account_name, c.name AS company_name FROM transactions t
            JOIN bank_accounts a ON a.id=t.account_id JOIN companies c ON c.id=t.company_id
-           WHERE t.company_id=? AND t.income > 0 ORDER BY t.date ASC, t.id ASC""",
-        (cid,),
+           WHERE t.income > 0 ORDER BY t.date ASC, t.id ASC"""
     ).fetchall():
         d = dict(r)
         d["account_label"] = f"{d.get('bank_name') or ''} · {d.get('account_name') or ''}".strip(" ·")
@@ -638,16 +638,19 @@ def _all_out_invoices(conn, cid):
 
 def _project_receipt_rows(conn, cid=None):
     """项目级回款记录（project_receipts）：
-    flow_id 为空 → 手工录入（source='manual'）；flow_id 非空 → 手动关联流水（source='flow'）。
-    cid=None 返回全部公司（用于跨公司/全库流水查重）。"""
+    flow_id 为空 → 手工录入（source='manual'，sales_company_id 为所选销售公司）；
+    flow_id 非空 → 手动关联流水（source='flow'）。
+    cid=None 返回全部公司（回款统计合并全部公司统计）。"""
     sql = (
         """SELECT r.*, t.date AS flow_date, t.counterparty AS flow_counterparty, t.detail AS flow_detail,
                   t.type AS flow_type, t.income AS flow_income, t.company_id AS flow_company_id,
-                  fc.name AS flow_company_name, a.bank_name AS flow_bank_name, a.account_name AS flow_account_name
+                  fc.name AS flow_company_name, a.bank_name AS flow_bank_name, a.account_name AS flow_account_name,
+                  sc.name AS sales_company_name
            FROM project_receipts r
            LEFT JOIN transactions t ON t.id = r.flow_id
            LEFT JOIN companies fc ON fc.id = t.company_id
-           LEFT JOIN bank_accounts a ON a.id = t.account_id"""
+           LEFT JOIN bank_accounts a ON a.id = t.account_id
+           LEFT JOIN companies sc ON sc.id = r.sales_company_id"""
     )
     args = []
     if cid is not None:
@@ -659,6 +662,7 @@ def _project_receipt_rows(conn, cid=None):
         d = dict(r)
         d["flow_account_label"] = f"{d.get('flow_bank_name') or ''} · {d.get('flow_account_name') or ''}".strip(" ·")
         d["flow_company_name"] = d.get("flow_company_name") or ""
+        d["sales_company_name"] = d.get("sales_company_name") or ""
         try:
             fcid = int(d["flow_company_id"]) if d.get("flow_company_id") is not None else None
         except (TypeError, ValueError):
@@ -669,13 +673,11 @@ def _project_receipt_rows(conn, cid=None):
     return out
 
 
-def _collection_ignore_set(conn, cid):
-    """已取消自动关联的流水：{flow_id}。整笔退出自动匹配，可手动关联到项目恢复。"""
+def _collection_ignore_set(conn, cid=None):
+    """已取消自动关联的流水：{flow_id}（全部公司合并）。整笔退出自动匹配，可手动关联到项目恢复。"""
     return {
         int(r["flow_id"])
-        for r in conn.execute(
-            "SELECT flow_id FROM project_flow_ignores WHERE company_id=?", (cid,)
-        ).fetchall()
+        for r in conn.execute("SELECT flow_id FROM project_flow_ignores").fetchall()
     }
 
 
@@ -717,12 +719,11 @@ def _flow_receipt_item(f, source, cid, receipt_id=None, stored=None):
         fcid = int(f.get("company_id")) if f.get("company_id") is not None else None
     except (TypeError, ValueError):
         fcid = None
-    cross = bool(fcid and fcid != int(cid))
+    # 合并统计后，所属公司始终显示在账户前；只有手动关联（跨公司账户关联）保留“跨公司”标记
+    cross = bool(source == "flow" and fcid and fcid != int(cid))
     company_name = f.get("company_name") or ""
     base_account = f.get("account_label") or ""
-    account_label = base_account
-    if cross and company_name:
-        account_label = f"{company_name} · {base_account}" if base_account else company_name
+    account_label = f"{company_name} · {base_account}" if (company_name and base_account) else (company_name or base_account)
     stored = stored or {}
     amt = f.get("income") if f.get("income") is not None else stored.get("amount")
     return {
@@ -750,18 +751,18 @@ def _flow_receipt_item(f, source, cid, receipt_id=None, stored=None):
 
 
 def _project_effective(conn, cid, invs, flows):
-    """计算每个项目（项目编码，未分配为空字符串）的有效回款明细。
+    """计算每个项目（项目编码，未分配为空字符串）的有效回款明细（全部公司合并统计）。
 
     回款由三部分组成：
-      1. 自动匹配：购买方名称与流水交易方名称一致的收入流水（按项目整笔计入，不按发票金额封顶）；
-      2. 手动关联：在项目回款明细中手动查询流水关联到项目（source='flow'）；
-      3. 手工录入：仅登记收款日期与金额的回款记录（source='manual'，flow_id 为空）。
+      1. 自动匹配：购买方名称与流水交易方名称一致的收入流水（不分公司，按项目整笔计入，不按发票金额封顶）；
+      2. 手动关联：在项目回款明细中手动查询流水关联到项目（source='flow'，可跨公司）；
+      3. 手工录入：仅登记收款日期、金额与销售公司（source='manual'，flow_id 为空）。
     返回 {project_key: [receipt_item, ...]}。
     """
     flow_by_id = {int(f["id"]): f for f in flows}
     all_rows = _project_receipt_rows(conn, None)
     linked_flow_ids = {int(r["flow_id"]) for r in all_rows if r.get("flow_id")}
-    ignores = _collection_ignore_set(conn, cid)
+    ignores = _collection_ignore_set(conn)
     eff = {}
 
     def push(pcode, item):
@@ -770,8 +771,6 @@ def _project_effective(conn, cid, invs, flows):
         eff.setdefault(key, []).append(item)
 
     for r in all_rows:
-        if int(r["company_id"]) != int(cid):
-            continue
         if r.get("flow_id"):
             f = flow_by_id.get(int(r["flow_id"]))
             if f is None:
@@ -786,8 +785,19 @@ def _project_effective(conn, cid, invs, flows):
                     "company_name": r.get("flow_company_name") or "",
                     "company_id": r.get("flow_company_id"),
                 }
-            push(r.get("project_code"), _flow_receipt_item(f, "flow", cid, receipt_id=r["id"], stored=r))
+            push(r.get("project_code"), _flow_receipt_item(f, "flow", r.get("company_id") or cid, receipt_id=r["id"], stored=r))
         else:
+            scid = r.get("sales_company_id")
+            try:
+                scid = int(scid) if scid is not None else None
+            except (TypeError, ValueError):
+                scid = None
+            if not scid:
+                scid = int(r["company_id"]) if r.get("company_id") is not None else None
+            scname = r.get("sales_company_name") or ""
+            if not scname and scid:
+                c_row = conn.execute("SELECT name FROM companies WHERE id=?", (scid,)).fetchone()
+                scname = c_row["name"] if c_row else ""
             push(r.get("project_code"), {
                 "id": r["id"],
                 "receipt_id": r["id"],
@@ -802,10 +812,12 @@ def _project_effective(conn, cid, invs, flows):
                 "counterparty": "",
                 "detail": r.get("note") or "",
                 "type": "",
-                "account_label": "",
+                "account_label": f"{scname} · 手工录入" if scname else "",
                 "flow_account_label": "",
-                "company_name": "",
-                "company_id": None,
+                "company_name": scname,
+                "company_id": scid,
+                "sales_company_id": scid,
+                "sales_company_name": scname,
                 "cross_company": False,
                 "flow_date": "",
                 "created_at": r.get("created_at"),
@@ -829,17 +841,19 @@ def _collection_data(conn, cid, date_from, date_to, q=""):
     projects = sort_projects([dict(r) for r in conn.execute("SELECT * FROM projects").fetchall()])
     pdata = {}
     for p in projects:
-        pdata[p["code"]] = {"code": p["code"], "name": p["name"], "library": True, "seq": p["seq"]}
+        pdata[p["code"]] = {"code": p["code"], "name": p["name"], "library": True, "seq": p["seq"],
+                            "contract_amount": float(p.get("contract_amount") or 0)}
     for inv in invs:
         code = _proj_key(inv["project_code"])
         if code and code not in pdata:
-            pdata[code] = {"code": code, "name": inv["project_name"] or "（未命名项目）", "library": False, "seq": 999999}
+            pdata[code] = {"code": code, "name": inv["project_name"] or "（未命名项目）", "library": False, "seq": 999999,
+                           "contract_amount": 0.0}
         elif code and not pdata[code]["name"] and inv["project_name"]:
             pdata[code]["name"] = inv["project_name"]
     for code in eff:
         if code and code not in pdata:
             pdata[code] = {"code": code, "name": _project_label(conn, cid, code) or "（未命名项目）",
-                           "library": False, "seq": 999999}
+                           "library": False, "seq": 999999, "contract_amount": 0.0}
 
     def in_range(d):
         if date_from and (not d or d < date_from):
@@ -876,10 +890,12 @@ def _collection_data(conn, cid, date_from, date_to, q=""):
 
     ql = q.lower()
     rows = []
+    included = set()
     for code, meta in pdata.items():
         st = stats[code]
         row = {
             "project_code": code, "project_name": meta["name"], "library": meta["library"],
+            "contract_amount": _r2(meta.get("contract_amount") or 0),
             "invoice_count": st["invoice_count"], "invoice_amount": st["invoice_amount"],
             "received_amount": st["received_amount"], "receipt_count": st["receipt_count"],
             "auto_amount": st["auto_amount"],
@@ -889,11 +905,59 @@ def _collection_data(conn, cid, date_from, date_to, q=""):
         if ql and ql not in code.lower() and ql not in (meta["name"] or "").lower():
             continue
         rows.append(row)
+        included.add(code)
     rows.sort(key=lambda x: (-x["invoice_amount"], -(x["outstanding"]), x["project_code"]))
+
+    # 各公司分别统计（合并口径）：开票金额按销售发票所属公司归集；已收按到账流水所属公司归集，
+    # 手工录入回款按所选「销售公司」归集；均与当前筛选项目范围、统计区间一致
+    company_names = {int(c["id"]): (c["name"] or "") for c in conn.execute("SELECT id, name FROM companies ORDER BY id").fetchall()}
+    comp = {}
+
+    def comp_entry(coid):
+        coid = int(coid)
+        if coid not in comp:
+            comp[coid] = {"company_id": coid, "company_name": company_names.get(coid, ""),
+                          "invoice_count": 0, "invoice_amount": 0.0, "received_amount": 0.0,
+                          "receipt_count": 0, "outstanding": 0.0, "collection_rate": 0.0}
+        return comp[coid]
+
+    for inv in invs:
+        if not in_range(inv["date"]):
+            continue
+        code = _proj_key(inv["project_code"])
+        if code not in included:
+            continue
+        ce = comp_entry(inv["company_id"])
+        ce["invoice_count"] += 1
+        ce["invoice_amount"] = _r2(ce["invoice_amount"] + float(inv["amount"] or 0))
+    for code, items in eff.items():
+        if code not in included:
+            continue
+        for rc in items:
+            if not in_range(rc.get("receipt_date")):
+                continue
+            rcid = rc.get("company_id")
+            if rcid is None:
+                continue
+            try:
+                rcid = int(rcid)
+            except (TypeError, ValueError):
+                continue
+            ce = comp_entry(rcid)
+            ce["receipt_count"] += 1
+            ce["received_amount"] = _r2(ce["received_amount"] + float(rc.get("amount") or 0))
+    companies = []
+    for ce in comp.values():
+        ce["outstanding"] = _r2(ce["invoice_amount"] - ce["received_amount"])
+        ce["collection_rate"] = _pct(ce["received_amount"], ce["invoice_amount"])
+        companies.append(ce)
+    companies.sort(key=lambda x: x["company_id"])
+
     inv_total = _r2(sum(x["invoice_amount"] for x in rows))
     recv_total = _r2(sum(x["received_amount"] for x in rows))
     summary = {
         "project_count": len(rows),
+        "contract_amount": _r2(sum(x.get("contract_amount") or 0 for x in rows)),
         "invoice_count": sum(x["invoice_count"] for x in rows),
         "invoice_amount": inv_total,
         "received_amount": recv_total,
@@ -905,9 +969,9 @@ def _collection_data(conn, cid, date_from, date_to, q=""):
         "unassigned_received": unassigned["received_amount"],
         "unassigned_receipt_count": unassigned["receipt_count"],
     }
-    return {"projects": rows, "summary": summary, "unassigned": unassigned,
+    return {"projects": rows, "summary": summary, "unassigned": unassigned, "companies": companies,
             "all_projects": {**stats, "": unassigned}, "invoices": invs, "pdata": pdata,
-            "effective": eff, "ignores": _collection_ignore_set(conn, cid)}
+            "effective": eff, "ignores": _collection_ignore_set(conn)}
 
 
 @bp.get("/api/collections")
@@ -920,7 +984,7 @@ def api_collections():
     with db_session() as conn:
         data = _collection_data(conn, cid, date_from, date_to, q)
     return jsonify(ok=True, projects=data["projects"], summary=data["summary"], unassigned=data["unassigned"],
-                   date_from=date_from, date_to=date_to)
+                   companies=data["companies"], date_from=date_from, date_to=date_to)
 
 
 @bp.get("/api/collections/detail")
@@ -1023,7 +1087,7 @@ def api_collection_flows_search():
             sql += " AND t.income <= ?"
             args.append(max_amt)
         sql += " ORDER BY t.date DESC, t.id DESC LIMIT 300"
-        invs, own_flows = _all_out_invoices(conn, cid)
+        invs, all_flows = _all_out_invoices(conn, cid)
         all_rows = _project_receipt_rows(conn, None)
         manual_link = {}
         for r in all_rows:
@@ -1032,8 +1096,8 @@ def api_collection_flows_search():
                     "company_id": int(r["company_id"]),
                     "project_code": _proj_key(r.get("project_code")),
                 }
-        ignores = _collection_ignore_set(conn, cid)
-        auto = _auto_project_map(invs, own_flows, set(manual_link.keys()), ignores)
+        ignores = _collection_ignore_set(conn)
+        auto = _auto_project_map(invs, all_flows, set(manual_link.keys()), ignores)
         name_cache = {}
 
         def plabel(pcode):
@@ -1049,15 +1113,16 @@ def api_collection_flows_search():
             d["company_name"] = d.get("company_name") or ""
             fid = int(d["id"])
             lk = manual_link.get(fid)
-            d["linked_this"] = bool(lk and lk["company_id"] == int(cid) and lk["project_code"] == target)
+            # 合并统计后，是否已关联/自动匹配只看项目编码，不再区分公司
+            d["linked_this"] = bool(lk and lk["project_code"] == target)
             d["linked_other"] = bool(lk and not d["linked_this"])
             d["linked_project"] = lk["project_code"] if lk else ""
-            d["linked_label"] = ((lk["project_code"] or "未分配项目") + ("（其他公司）" if lk and lk["company_id"] != int(cid) else "")) if lk else ""
-            ap = auto.get(fid) if int(r["company_id"]) == int(cid) else None
+            d["linked_label"] = (lk["project_code"] or "未分配项目") if lk else ""
+            ap = auto.get(fid)
             d["auto_project"] = ap if ap is not None else ""
             d["auto_this"] = bool(ap is not None and ap == target)
             d["auto_label"] = ((ap or "未分配项目") + " · " + plabel(ap)) if ap is not None and not d["auto_this"] else ""
-            d["ignored"] = bool(int(r["company_id"]) == int(cid) and fid in ignores)
+            d["ignored"] = bool(fid in ignores)
             rows.append(d)
     return jsonify(ok=True, flows=rows, count=len(rows))
 
@@ -1083,7 +1148,7 @@ def api_collection_flows_link():
         get_company_or_404(conn, cid)
         if code:
             ok = conn.execute("SELECT 1 FROM projects WHERE code=?", (code,)).fetchone() or conn.execute(
-                "SELECT 1 FROM invoices_out WHERE company_id=? AND project_code=?", (cid, code)
+                "SELECT 1 FROM invoices_out WHERE project_code=?", (code,)
             ).fetchone()
             if not ok:
                 raise ValueError(f"项目编码 {code} 不存在")
@@ -1124,7 +1189,7 @@ def api_collection_flows_link():
 
 @bp.post("/api/collections/flows/unlink")
 def api_collection_flows_unlink():
-    """取消手动关联到项目的流水。body: {company_id, flow_id} 或 {company_id, receipt_id}。"""
+    """取消手动关联到项目的流水（合并统计，不区分公司）。body: {company_id, flow_id} 或 {company_id, receipt_id}。"""
     data = body()
     cid = int(data.get("company_id") or 0)
     flow_id = int(data.get("flow_id") or 0)
@@ -1137,12 +1202,11 @@ def api_collection_flows_unlink():
         get_company_or_404(conn, cid)
         if receipt_id:
             cur = conn.execute(
-                "DELETE FROM project_receipts WHERE id=? AND company_id=? AND flow_id IS NOT NULL",
-                (receipt_id, cid),
+                "DELETE FROM project_receipts WHERE id=? AND flow_id IS NOT NULL", (receipt_id,)
             )
         else:
             cur = conn.execute(
-                "DELETE FROM project_receipts WHERE flow_id=? AND company_id=?", (flow_id, cid)
+                "DELETE FROM project_receipts WHERE flow_id=?", (flow_id,)
             )
         removed = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
     return jsonify(ok=True, removed=removed)
@@ -1151,7 +1215,7 @@ def api_collection_flows_unlink():
 @bp.post("/api/collections/receipts/manual")
 def api_collection_receipt_manual():
     """在项目回款明细中手动录入一条回款记录（source='manual'，flow_id 为空），不会在流水表中新增记录。
-    body: {company_id, project_code, receipt_date, amount, note}"""
+    body: {company_id, project_code, receipt_date, amount, sales_company_id, note}；sales_company_id 为所选「销售公司」。"""
     data = body()
     cid = int(data.get("company_id") or 0)
     code = clean_text(data.get("project_code") if data.get("project_code") is not None else data.get("code"))
@@ -1161,7 +1225,7 @@ def api_collection_receipt_manual():
         get_company_or_404(conn, cid)
         if code:
             ok = conn.execute("SELECT 1 FROM projects WHERE code=?", (code,)).fetchone() or conn.execute(
-                "SELECT 1 FROM invoices_out WHERE company_id=? AND project_code=?", (cid, code)
+                "SELECT 1 FROM invoices_out WHERE project_code=?", (code,)
             ).fetchone()
             if not ok:
                 raise ValueError(f"项目编码 {code} 不存在")
@@ -1171,16 +1235,28 @@ def api_collection_receipt_manual():
         amt = _r2(to_float(data.get("amount") if data.get("amount") is not None else data.get("income")))
         if amt <= 0.004:
             raise ValueError("收款金额必须大于 0")
+        sales_cid = cid
+        raw_sc = data.get("sales_company_id")
+        if raw_sc is not None and str(raw_sc).strip() != "":
+            try:
+                sales_cid = int(raw_sc)
+            except (TypeError, ValueError):
+                raise ValueError("销售公司无效")
+        sc_row = conn.execute("SELECT id, name FROM companies WHERE id=?", (sales_cid,)).fetchone()
+        if not sc_row:
+            raise ValueError("所选销售公司不存在")
         note = clean_text(data.get("note"))[:200] or "回款统计手动录入回款"
         ts = now_str()
         cur = conn.execute(
-            "INSERT INTO project_receipts(company_id, project_code, flow_id, receipt_date, amount, source, note, created_at) "
-            "VALUES (?,?,NULL,?,?,?,?,?)",
-            (cid, code, rd, amt, "manual", note, ts),
+            "INSERT INTO project_receipts(company_id, project_code, flow_id, receipt_date, amount, source, note, created_at, sales_company_id) "
+            "VALUES (?,?,NULL,?,?,?,?,?,?)",
+            (cid, code, rd, amt, "manual", note, ts, sales_cid),
         )
         rid = cur.lastrowid
         receipt = dict(conn.execute("SELECT * FROM project_receipts WHERE id=?", (rid,)).fetchone())
-    return jsonify(ok=True, project_code=code, receipt_id=rid, receipt=receipt, linked=1)
+        receipt["sales_company_name"] = sc_row["name"] or ""
+    return jsonify(ok=True, project_code=code, receipt_id=rid, receipt=receipt,
+                   sales_company_id=sales_cid, sales_company_name=sc_row["name"] or "", linked=1)
 
 
 @bp.delete("/api/collections/receipts/manual/<int:rid>")
@@ -1198,7 +1274,7 @@ def api_collection_receipt_manual_delete(rid):
 
 @bp.post("/api/collections/auto/ignore")
 def api_collection_auto_ignore():
-    """取消一条自动关联（项目级）：该流水整笔退出自动匹配，只能通过“关联流水”手动关联到项目恢复。
+    """取消一条自动关联（项目级，合并统计，不区分公司）：该流水整笔退出自动匹配，只能通过“关联流水”手动关联到项目恢复。
     body: {company_id, flow_id, project_code}"""
     data = body()
     cid = int(data.get("company_id") or 0)
@@ -1210,20 +1286,25 @@ def api_collection_auto_ignore():
         raise ValueError("缺少参数")
     with db_session() as conn:
         get_company_or_404(conn, cid)
-        flow = conn.execute("SELECT * FROM transactions WHERE id=? AND company_id=?", (flow_id, cid)).fetchone()
+        flow = conn.execute("SELECT * FROM transactions WHERE id=?", (flow_id,)).fetchone()
         if not flow:
             raise ValueError("流水不存在")
         if float(flow["income"] or 0) <= 0.004:
             raise ValueError("该流水不是收入流水，不能作为回款")
         if conn.execute(
-            "SELECT 1 FROM project_receipts WHERE flow_id=? AND company_id=?", (flow_id, cid)
+            "SELECT 1 FROM project_receipts WHERE flow_id=?", (flow_id,)
         ).fetchone():
             raise ValueError("该流水已手动关联到项目，请使用“取消关联”")
-        conn.execute(
-            "INSERT INTO project_flow_ignores(company_id, flow_id, project_code, created_at) VALUES (?,?,?,?) "
-            "ON CONFLICT(company_id, flow_id) DO UPDATE SET project_code=excluded.project_code, created_at=excluded.created_at",
-            (cid, flow_id, code, now_str()),
+        ts = now_str()
+        cur = conn.execute(
+            "UPDATE project_flow_ignores SET project_code=?, created_at=? WHERE flow_id=?",
+            (code, ts, flow_id),
         )
+        if not cur.rowcount:
+            conn.execute(
+                "INSERT INTO project_flow_ignores(company_id, flow_id, project_code, created_at) VALUES (?,?,?,?)",
+                (int(flow["company_id"]), flow_id, code, ts),
+            )
     return jsonify(ok=True, flow_id=flow_id, project_code=code)
 
 
@@ -1238,7 +1319,7 @@ def api_collection_auto_restore():
     with db_session() as conn:
         get_company_or_404(conn, cid)
         cur = conn.execute(
-            "DELETE FROM project_flow_ignores WHERE company_id=? AND flow_id=?", (cid, flow_id)
+            "DELETE FROM project_flow_ignores WHERE flow_id=?", (flow_id,)
         )
         restored = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
     return jsonify(ok=True, restored=restored)
@@ -1261,8 +1342,8 @@ def api_export_collections():
                 continue
             if date_to and inv["date"] > date_to:
                 continue
-            inv_rows.append([inv["date"], inv["invoice_no"], inv["invoice_kind"], inv["buyer"], inv["project_code"],
-                             inv["project_name"], inv["amount"], inv["tax_amount"],
+            inv_rows.append([inv["date"], inv.get("company_name") or "", inv["invoice_no"], inv["invoice_kind"],
+                             inv["buyer"], inv["project_code"], inv["project_name"], inv["amount"], inv["tax_amount"],
                              "有" if inv["has_contract"] else "无"])
         def in_rng(d):
             if date_from and (not d or d < date_from):
@@ -1299,26 +1380,26 @@ def api_export_collections():
                            "summary": {"invoice_count": un["invoice_count"], "invoice_amount": un["invoice_amount"],
                                        "received_amount": un["received_amount"], "receipt_count": un["receipt_count"]}})
     period = period_label(date_from, date_to)
-    sum_rows = [[p["project_code"], p["project_name"], p["invoice_count"], p["invoice_amount"], p["receipt_count"],
+    sum_rows = [[p["project_code"], p["project_name"], p.get("contract_amount") or 0, p["invoice_count"], p["invoice_amount"], p["receipt_count"],
                  p["received_amount"], p["outstanding"], p["collection_rate"], "项目编码库" if p["library"] else "历史发票"]
                 for p in data["projects"]]
     if include_un and (un["invoice_count"] or un["receipt_count"]):
-        sum_rows.append(["（未分配）", "未分配项目", un["invoice_count"], un["invoice_amount"], un["receipt_count"],
+        sum_rows.append(["（未分配）", "未分配项目", "", un["invoice_count"], un["invoice_amount"], un["receipt_count"],
                          un["received_amount"], _r2(un["invoice_amount"] - un["received_amount"]),
                          _pct(un["received_amount"], un["invoice_amount"]), "未关联工程编号"])
     summary_spec = {
         "title": "项目回款统计",
-        "headers": ["项目编码", "项目名称", "开票张数", "开票金额", "收款笔数", "已收款", "欠款金额", "回款率", "项目来源"],
-        "rows": sum_rows, "widths": [13, 38, 10, 16, 10, 16, 15, 10, 14],
-        "money_cols": (3, 5, 6), "pct_cols": (7,), "center_cols": (0, 2, 4, 8), "wrap_cols": (1,),
-        "subtitle": f"统计区间：{period}（开票按开票日期、收款按收款日期；已收款 = 购买方与流水交易方一致自动关联 + 手动关联流水 + 手工录入回款，回款按项目归属、不再对应到单张发票）",
+        "headers": ["项目编码", "项目名称", "合同金额", "开票张数", "开票金额", "收款笔数", "已收款", "欠款金额", "回款率", "项目来源"],
+        "rows": sum_rows, "widths": [13, 38, 16, 10, 16, 10, 16, 15, 10, 14],
+        "money_cols": (2, 4, 6, 7), "pct_cols": (8,), "center_cols": (0, 3, 5, 9), "wrap_cols": (1,),
+        "subtitle": f"统计区间：{period}（不区分公司合并统计；开票按开票日期、收款按收款日期；已收款 = 购买方与流水交易方一致自动关联 + 手动关联流水 + 手工录入回款，回款按项目归属、不再对应到单张发票）",
     }
     invoice_spec = {
         "title": "项目开票明细（销售发票）",
-        "headers": ["开票日期", "发票号码", "种类", "购买方", "工程编号", "工程名称", "开票金额", "税额", "有无合同"],
-        "rows": inv_rows, "widths": [12, 22, 8, 30, 12, 30, 15, 12, 9],
-        "money_cols": (6, 7), "date_cols": (0,), "center_cols": (1, 2, 4, 8), "wrap_cols": (3, 5),
-        "subtitle": f"统计区间：{period}（按开票日期）",
+        "headers": ["开票日期", "销售公司名称", "发票号码", "种类", "购买方", "工程编号", "工程名称", "开票金额", "税额", "有无合同"],
+        "rows": inv_rows, "widths": [12, 24, 22, 8, 30, 12, 30, 15, 12, 9],
+        "money_cols": (7, 8), "date_cols": (0,), "center_cols": (2, 3, 5, 9), "wrap_cols": (1, 4, 6),
+        "subtitle": f"统计区间：{period}（按开票日期，含全部公司的销售发票）",
     }
     bio = xls.collection_detail_workbook(blocks, summary_spec, invoice_spec)
     return xlsx_response(bio, f"项目回款统计_{period_suffix(date_from, date_to)}.xlsx")

@@ -901,7 +901,8 @@ def api_invoice_out_detail(iid):
 
 
 def _receipts_for_export(conn, cid):
-    """项目级回款明细（用于销售发票导出的「收款明细」sheet）：回款按项目归属，不再对应到单张发票。"""
+    """项目级回款明细（用于销售发票导出的「收款明细」sheet）：回款按项目归属，不再对应到单张发票。
+    v1.4.2 起回款统计跨公司合并，本表只保留归属到当前公司的回款（到账流水所属公司 / 手工回款所选销售公司）。"""
     from routes_analysis import _collection_data
     data = _collection_data(conn, cid, "", "", "")
     rows = []
@@ -909,6 +910,13 @@ def _receipts_for_export(conn, cid):
         meta = data["pdata"].get(code) if code else None
         pname = (meta.get("name") if meta else "") or ("未分配项目" if not code else "")
         for rc in items:
+            rcid = rc.get("company_id")
+            if rcid is not None:
+                try:
+                    if int(rcid) != int(cid):
+                        continue
+                except (TypeError, ValueError):
+                    pass
             rows.append({
                 "project_code": code,
                 "project_name": pname,

@@ -5,7 +5,7 @@
 
   const DEPT_ICON = { finance: 'bank', business: 'coins', general: 'shield', purchase: 'inbox' };
   const MOD_ICON = {
-    ledger: 'ledger', reimburse: 'wallet', projects: 'folder', invoices: 'receipt', parties: 'building',
+    ledger: 'ledger', loans: 'coins', reimburse: 'wallet', projects: 'folder', invoices: 'receipt', parties: 'building',
     collections: 'coins', guarantee: 'shield', summary: 'chart',
     approval_payment: 'stamp', approval_invoice: 'stamp', approval_deposit: 'stamp', approval_purchase: 'stamp',
     biz_settlement: 'coins', warehouse: 'layers', certificates: 'shield',

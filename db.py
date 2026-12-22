@@ -536,7 +536,8 @@ CREATE TABLE IF NOT EXISTS project_receipts (
     amount REAL NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'flow',
     note TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    sales_company_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_proj_rc_company_code ON project_receipts(company_id, project_code);
 CREATE INDEX IF NOT EXISTS idx_proj_rc_flow ON project_receipts(flow_id);
@@ -703,6 +704,35 @@ CREATE TABLE IF NOT EXISTS op_batch_items (
     kind TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (batch_id, record_id, kind)
 );
+
+-- v1.4.2：财务部 · 借账还款明细表
+--   借款 / 还款均从流水表勾选带出（借款=转出流水，还款=转入流水），按借款人分组；
+--   还款通过 loan_id 对应到具体某笔借款，计息天数 = 本次还款日 − 该笔对应借款的日期。
+CREATE TABLE IF NOT EXISTS loans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    borrower TEXT NOT NULL DEFAULT '',
+    flow_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+    loan_date TEXT NOT NULL DEFAULT '',
+    loan_amount REAL NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_loans_company ON loans(company_id, borrower);
+
+CREATE TABLE IF NOT EXISTS loan_repayments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    borrower TEXT NOT NULL DEFAULT '',
+    flow_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+    loan_id INTEGER REFERENCES loans(id) ON DELETE SET NULL,
+    repay_date TEXT NOT NULL DEFAULT '',
+    repay_amount REAL NOT NULL DEFAULT 0,
+    rate REAL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_loan_repay_company ON loan_repayments(company_id, borrower);
 """
 
 
@@ -917,6 +947,18 @@ def migrate_totp_v139(conn: sqlite3.Connection):
         conn.execute("ALTER TABLE users ADD COLUMN totp_recovery TEXT NOT NULL DEFAULT ''")
 
 
+def migrate_collection_v142(conn: sqlite3.Connection):
+    """v1.4.2：项目回款统计改为不区分公司合并统计，手工录入回款增加「销售公司」列 sales_company_id。
+    旧库自动补列；历史手工回款按录入时所在公司（company_id）回填销售公司。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(project_receipts)").fetchall()}
+    if "sales_company_id" not in cols:
+        conn.execute("ALTER TABLE project_receipts ADD COLUMN sales_company_id INTEGER")
+    conn.execute(
+        "UPDATE project_receipts SET sales_company_id=company_id "
+        "WHERE sales_company_id IS NULL AND flow_id IS NULL"
+    )
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
@@ -927,6 +969,7 @@ def init_schema(conn: sqlite3.Connection):
     migrate_user_password_v138(conn)
     migrate_purchase_receipt_v138(conn)
     migrate_totp_v139(conn)
+    migrate_collection_v142(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

@@ -482,7 +482,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">07</span>项目回款统计</div>` +
-      `<div class="page-desc">按项目编码列出全部项目的开票统计（销售发票）与回款统计。<b>回款流水对应到项目，不再对应到单张发票</b>：<b>已收金额</b>由三部分组成——①购买方单位名称与流水表交易方名称一致的收入流水<b>自动关联</b>（整笔计入所属项目，不拆分、不按发票金额封顶）；②在项目回款明细中“关联流水”<b>手动关联</b>的流水（可跨公司账户关联）；③<b>手工录入</b>的回款记录（只记回款，不写流水表）。自动关联可取消，取消后该笔流水整笔退出自动匹配，可再通过“关联流水”手动关联。开票按开票日期、收款按收款日期落入统计区间；明细按附件模板左右并排展示「开票信息」与「回款信息」。可单独输入某一项目编码查询。</div></div>` +
+      `<div class="page-desc">按项目编码列出全部项目的开票统计（销售发票）与回款统计，<b>不区分公司、全部公司合并统计</b>：同一项目的开票信息合并多家销售公司，回款自动对应全部公司的收入流水；顶部除合并总计外，同时<b>按销售公司分别显示开票金额、已收、未收、回款率</b>（开票金额按销售发票所属公司归集，已收按到账流水所属公司 / 手工回款所选销售公司归集）。<b>回款流水对应到项目，不再对应到单张发票</b>：<b>已收金额</b>由三部分组成——①购买方单位名称与流水表交易方名称一致的收入流水<b>自动关联</b>（整笔计入所属项目，不拆分、不按发票金额封顶）；②在项目回款明细中“关联流水”<b>手动关联</b>的流水；③<b>手工录入</b>的回款记录（需选择<b>销售公司</b>，只记回款，不写流水表）。自动关联可取消，取消后该笔流水整笔退出自动匹配，可再通过“关联流水”手动关联。开票按开票日期、收款按收款日期落入统计区间；明细按附件模板并排展示「开票信息」（含销售公司名称）与「回款信息」。可单独输入某一项目编码查询。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button></div>` +
       `</div>` +
       `<div class="toolbar" id="cl-filters">` +
@@ -525,6 +525,24 @@
       `<div class="stat-card balance"><div class="label">整体回款率</div><div class="value" style="font-size:19px">${progressHtml(s.collection_rate)}</div></div>` +
       `</div>`;
 
+    const comps = d.companies || [];
+    if (comps.length) {
+      html +=
+        `<div class="cl-company-head">各公司回款情况 <span class="small muted" style="font-weight:400">（合并统计口径 · 按销售公司分别统计，已收含手工回款所选销售公司）</span></div>` +
+        `<div class="cl-company-grid">` +
+        comps.map((c) =>
+          `<div class="cl-company-card" data-company="${esc(c.company_id)}">` +
+          `<div class="cl-company-name">${esc(c.company_name || ('公司#' + c.company_id))}<span class="small muted" style="font-weight:400">销售发票 ${c.invoice_count || 0} 张 · 回款 ${c.receipt_count || 0} 笔</span></div>` +
+          `<div class="cl-company-metrics">` +
+          `<div><span class="k">开票金额</span><span class="v">¥${fmtNum(c.invoice_amount)}</span></div>` +
+          `<div><span class="k">已收</span><span class="v income">¥${fmtNum(c.received_amount)}</span></div>` +
+          `<div><span class="k">未收</span><span class="v ${c.outstanding > 0.005 ? 'expense' : ''}">¥${fmtNum(c.outstanding)}</span></div>` +
+          `<div><span class="k">回款率</span><span class="v">${(Number(c.collection_rate || 0) * 100).toFixed(1)}%</span></div>` +
+          `</div></div>`
+        ).join('') +
+        `</div>`;
+    }
+
     if (un.invoice_count > 0) {
       html += noticeHtml('warn', `另有 <b>${un.invoice_count}</b> 张销售发票（开票 ¥${fmtNum(un.invoice_amount)}，已收 ¥${fmtNum(un.received_amount)}）尚未关联项目编码，未计入上述项目统计。` +
         `<button class="btn xs soft" type="button" data-unassigned style="margin-left:8px">查看未分配明细</button>`);
@@ -536,11 +554,12 @@
       const showUnRow = !q && un.invoice_count > 0;
       html +=
         `<div class="card"><div class="table-wrap"><table class="tbl">` +
-        `<thead><tr><th>项目编码</th><th>项目名称</th><th class="num">开票张数</th><th class="num">开票金额</th><th class="num">收款笔数</th><th class="num">已收金额</th><th class="num">未收金额</th><th>回款率</th><th class="right">操作</th></tr></thead><tbody>` +
+        `<thead><tr><th>项目编码</th><th>项目名称</th><th class="num">合同金额</th><th class="num">开票张数</th><th class="num">开票金额</th><th class="num">收款笔数</th><th class="num">已收金额</th><th class="num">未收金额</th><th>回款率</th><th class="right">操作</th></tr></thead><tbody>` +
         pg.rows.map((r) =>
           `<tr class="clickable" data-code="${esc(r.project_code)}">` +
           `<td class="nowrap"><span class="badge ${r.library ? 'blue' : 'outline'} mono">${esc(r.project_code)}</span>${r.library ? '' : ' <span class="badge gold" title="该编码不在项目编码库中，来自销售发票的工程编号">库外</span>'}</td>` +
           `<td class="wrap"><span class="strong" style="font-weight:600">${esc(r.project_name || '—')}</span></td>` +
+          `<td class="num">${r.library ? fmtNum(r.contract_amount) : '—'}</td>` +
           `<td class="num">${r.invoice_count}</td>` +
           `<td class="num">${fmtNum(r.invoice_amount)}</td>` +
           `<td class="num">${r.receipt_count}</td>` +
@@ -554,6 +573,7 @@
           ? `<tr class="clickable" data-code="__unassigned__">` +
             `<td class="nowrap"><span class="badge outline">未分配</span></td>` +
             `<td class="wrap muted">未关联项目编码的销售发票</td>` +
+            `<td class="num">—</td>` +
             `<td class="num">${un.invoice_count}</td><td class="num">${fmtNum(un.invoice_amount)}</td>` +
             `<td class="num">${un.receipt_count || 0}</td><td class="num income">${fmtNum(un.received_amount)}</td>` +
             `<td class="num ${un.invoice_amount - un.received_amount > 0.005 ? 'expense' : ''}">${fmtNum(un.invoice_amount - un.received_amount)}</td>` +
@@ -577,13 +597,20 @@
 
   function openManualCollectionReceipt(code, pname, onDone) {
     const key = collectionKey(code);
+    const companies = App.state.companies || [];
+    const curCid = App.state.companyId;
+    const salesOpts = companies.length
+      ? companies.map((c) => `<option value="${c.id}" ${c.id === curCid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')
+      : `<option value="${curCid}">${esc(App.companyName())}</option>`;
     const html =
       `<div class="form-grid">` +
       `<div class="field"><label class="req">收款日期</label><input class="input" type="date" name="receipt_date" value="${esc(todayStr())}"></div>` +
       `<div class="field"><label class="req">收款金额（元）</label><input class="input" type="number" step="0.01" min="0" name="amount" placeholder="0.00"></div>` +
+      `<div class="field span-2"><label class="req">销售公司</label><select class="select" name="sales_company_id">${salesOpts}</select>` +
+      `<div class="small muted" style="margin-top:4px">这笔回款归属的销售公司（收款公司），用于顶部“各公司回款情况”按公司统计已收 / 未收 / 回款率</div></div>` +
       `<div class="field span-2"><label>备注（可选）</label><textarea class="textarea" name="note" placeholder="例如：现金收款 / 承兑到账（不填默认为“回款统计手动录入回款”）"></textarea></div>` +
       `</div>` +
-      `<div class="notice info" style="margin-top:14px;margin-bottom:0">${ico('info')}<div>保存后在项目 <b class="mono">${esc(key || '未分配项目')}</b>${pname ? `（${esc(pname)}）` : ''} 下新增一条<b>回款记录</b>（回款明细中记为「手工录入」），<b>不会在流水表中新增记录</b>。</div></div>`;
+      `<div class="notice info" style="margin-top:14px;margin-bottom:0">${ico('info')}<div>保存后在项目 <b class="mono">${esc(key || '未分配项目')}</b>${pname ? `（${esc(pname)}）` : ''} 下新增一条<b>回款记录</b>（回款明细中记为「手工录入」），<b>不会在流水表中新增记录</b>；回款归入所选<b>销售公司</b>。</div></div>`;
     formModal({
       title: `手动录入回款 · 项目 <span class="mono">${esc(key || '未分配项目')}</span>`,
       size: 'md',
@@ -595,12 +622,14 @@
           project_code: key,
           receipt_date: fieldVal(m2.el, 'receipt_date'),
           amount: Number(fieldVal(m2.el, 'amount') || 0),
+          sales_company_id: Number(fieldVal(m2.el, 'sales_company_id') || App.state.companyId),
           note: fieldVal(m2.el, 'note'),
         };
         if (!payload.receipt_date) throw new Error('请选择收款日期');
         if (!(payload.amount > 0)) throw new Error('收款金额必须大于 0');
+        if (!payload.sales_company_id) throw new Error('请选择销售公司');
         const res = await api('/api/collections/receipts/manual', { method: 'POST', body: payload });
-        toast(`已录入回款记录 ¥${fmtNum(payload.amount)}（仅记回款，不写流水表）`, 'ok');
+        toast(`已录入回款记录 ¥${fmtNum(payload.amount)}（销售公司：${res.sales_company_name || '—'}，仅记回款，不写流水表）`, 'ok');
         if (onDone) onDone();
         return res;
       },
@@ -614,6 +643,7 @@
     const canDelete = App.canDelete('collections');
     const key = collectionKey(code);
     const dr = openDrawer({ title: '回款明细', sub: '', xwide: true, html: loadingHtml('正在加载项目明细…') });
+    dr.el.classList.add('drawer-collection');
     const query = '/api/collections/detail' + qs({ company_id: App.state.companyId, code, date_from: f.date_from, date_to: f.date_to });
     const srcLabel = { auto: '自动关联', flow: '手动关联', manual: '手工录入' };
 
@@ -633,23 +663,24 @@
         dr.setTitle(`回款明细 · ${key ? esc(key) : '未分配项目'}`, esc(pname));
         let html =
           `<div class="detail-grid recon-head" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px">` +
-          `<div><div class="k" style="font-size:12px;color:var(--faint)">开票金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#14231f">¥${fmtNum(s.invoice_amount)}</div><div class="small muted">${s.invoice_count || 0} 张发票</div></div>` +
+          `<div><div class="k" style="font-size:12px;color:var(--faint)">开票金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#14231f">¥${fmtNum(s.invoice_amount)}</div><div class="small muted">${s.invoice_count || 0} 张发票（全部公司合并）</div></div>` +
           `<div><div class="k" style="font-size:12px;color:var(--faint)">已收金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#12756a">¥${fmtNum(s.received_amount)}</div><div class="small muted">按收款日期落入区间</div></div>` +
           `<div><div class="k" style="font-size:12px;color:var(--faint)">未收金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:${outstanding > 0.005 ? '#b5432f' : 'var(--faint)'}">¥${fmtNum(outstanding)}</div><div class="small muted">开票金额 − 已收金额</div></div>` +
           `<div><div class="k" style="font-size:12px;color:var(--faint)">回款率</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#31443e">${(Number(s.collection_rate || 0) * 100).toFixed(2)}%</div><div class="small muted">${s.receipt_count || 0} 笔回款${Number(s.auto_amount || 0) > 0.005 ? ` · 自动匹配 ¥${fmtNum(s.auto_amount)}` : ''}</div></div>` +
           `</div>` +
-          noticeHtml('info', `已收金额 = 项目回款信息合计（购买方单位名称与收入流水交易方一致<b>自动关联</b> + <b>手动关联</b>的流水 + <b>手工录入</b>回款），按收款日期落入统计区间，<b>不按发票金额封顶</b>；回款流水对应到<b>项目</b>，不再对应到单张发票。自动关联可点“取消关联”，取消后该笔流水整笔退出自动匹配，可再通过“关联流水”手动关联；从其他公司银行账户关联的回款以金色<b>「跨公司」</b>标记标明。`);
+          `<div class="cl-detail-tip">已收金额 = 购买方与收入流水交易方一致<b>自动关联</b> + <b>手动关联</b>流水 + <b>手工录入</b>回款（按收款日期落入区间，不按发票金额封顶）；回款对应到<b>项目</b>，不区分公司合并统计。自动关联可“取消关联”，再通过“关联流水”手动关联；开票信息已标明<b>销售公司名称</b>，回款信息标明所属公司（手工回款为所选销售公司）。</div>`;
 
         const invRows = invs.length
           ? invs.map((iv) =>
               `<tr>` +
               `<td class="mono nowrap">${esc(iv.date || '')}</td>` +
+              `<td class="wrap small"><div class="cell-2line" title="${esc(iv.company_name || '')}">${esc(iv.company_name || '—')}</div></td>` +
               `<td class="mono nowrap small">${esc(iv.invoice_no || '')}</td>` +
               `<td class="wrap small">${esc(iv.buyer || '')}</td>` +
               `<td class="num strong" style="font-weight:600;color:#31443e">${fmtNum(iv.amount)}</td>` +
               `</tr>`
             ).join('')
-          : `<tr><td colspan="4"><div class="small muted" style="padding:10px 0">统计区间内没有该项目的销售发票</div></td></tr>`;
+          : `<tr><td colspan="5"><div class="small muted" style="padding:10px 0">统计区间内没有该项目的销售发票</div></td></tr>`;
 
         const flowRows = flows.length
           ? flows.map((r) => {
@@ -681,9 +712,9 @@
           : `<tr><td colspan="7"><div class="small muted" style="padding:10px 0">暂无回款记录；可点击下方“关联流水”从流水表勾选收入流水，或“手动录入回款”。</div></td></tr>`;
 
         html +=
-          `<div class="recon-cols recon-cols-collection">` +
+          `<div class="recon-cols recon-cols-collection cl-recon-cols">` +
           `<div class="recon-col"><div class="recon-title">开票信息 <span class="badge outline">${invs.length} 张</span></div>` +
-          `<div class="table-wrap"><table class="tbl recon-tbl"><thead><tr><th>开票日期</th><th>发票号码</th><th>购买方单位名称</th><th class="num">开票金额（含税）</th></tr></thead><tbody>${invRows}</tbody></table></div></div>` +
+          `<div class="table-wrap"><table class="tbl recon-tbl"><thead><tr><th>开票日期</th><th>销售公司名称</th><th>发票号码</th><th>购买方单位名称</th><th class="num">开票金额（含税）</th></tr></thead><tbody>${invRows}</tbody></table></div></div>` +
           `<div class="recon-col"><div class="recon-title">回款信息 <span class="badge outline">${flows.length} 笔</span></div>` +
           `<div class="table-wrap"><table class="tbl recon-tbl"><thead><tr><th>日期</th><th>所属账户（公司）</th><th>交易方名称</th><th class="num">收入金额</th><th>明细</th><th>类型</th><th class="center">关联</th></tr></thead><tbody>${flowRows}</tbody></table></div></div>` +
           `</div>`;
@@ -757,14 +788,14 @@
     let rows = [];
     const others = (App.state.companies || []).filter((c) => c.id !== App.state.companyId);
     const scopeOpts =
+      `<option value="all" selected>全部公司账户</option>` +
       `<option value="own">仅本公司（${esc(App.companyName())}）</option>` +
-      `<option value="all">全部公司账户</option>` +
-      others.map((c) => `<option value="${c.id}">跨公司：${esc(c.name)}</option>`).join('');
+      others.map((c) => `<option value="${c.id}">指定公司：${esc(c.name)}</option>`).join('');
     const m = openModal({
       title: `手动查询流水关联 · 项目 <span class="mono">${esc(key || '未分配项目')}</span>`,
       size: 'xxl',
       html:
-        `<div class="notice info" style="margin-bottom:12px">${ico('info')}<div>从流水表查询<b>收入流水</b>，勾选后关联为项目 <b class="mono">${esc(key || '未分配项目')}</b>${pname ? `（${esc(pname)}）` : ''} 的回款（记为「手动关联」）；回款流水对应到<b>项目</b>，不再对应到单张发票。已手动关联到其他项目的流水不能重复关联；可把<b>账户范围</b>切到其他公司银行账户，勾选跨公司流水关联（关联后在回款明细中显著标明为<b>跨公司</b>）。流水表里没有这笔收款时，可点<b>“手动录入回款”</b>直接填写收款日期与金额，只记为回款记录（<b>不会在流水表中新增记录</b>）。</div></div>` +
+        `<div class="notice info" style="margin-bottom:12px">${ico('info')}<div>从流水表查询<b>收入流水</b>（默认查询<b>全部公司账户</b>），勾选后关联为项目 <b class="mono">${esc(key || '未分配项目')}</b>${pname ? `（${esc(pname)}）` : ''} 的回款（记为「手动关联」）；回款对应到<b>项目</b>，不区分公司合并统计。已手动关联到其他项目的流水不能重复关联。流水表里没有这笔收款时，可点<b>“手动录入回款”</b>直接填写收款日期、金额与<b>销售公司</b>，只记为回款记录（<b>不会在流水表中新增记录</b>）。</div></div>` +
         `<div class="toolbar" style="margin-bottom:10px">` +
         `<div class="field"><label>开始日期</label><input class="input" type="date" data-cf="df" style="width:148px"></div>` +
         `<div class="field"><label>结束日期</label><input class="input" type="date" data-cf="dt" style="width:148px"></div>` +
@@ -775,7 +806,7 @@
         `<button class="btn soft" type="button" data-cf-search>${ico('search')}查询流水</button>` +
         `<button class="btn gold" type="button" data-cf-manual>${ico('plus')}手动录入回款</button>` +
         `</div>` +
-        `<div class="row between mb-8"><div class="small muted">已选 <b data-cf-count style="color:var(--brand)">0</b> 笔流水</div><div class="small muted">带 <span class="badge gold">跨公司</span> 标记的流水来自其他公司的银行账户</div></div>` +
+        `<div class="row between mb-8"><div class="small muted">已选 <b data-cf-count style="color:var(--brand)">0</b> 笔流水</div><div class="small muted">每笔流水标明所属公司与银行账户</div></div>` +
         `<div data-cf-list>${loadingHtml('正在查询流水…')}</div>`,
       foot:
         `<button class="btn" type="button" data-close>关闭</button>` +
@@ -812,12 +843,11 @@
         `</tr></thead><tbody>` +
         pg.rows.map((r) => {
           const dis = !!(r.linked_other || r.linked_this);
-          const cross = !!r.is_cross_company;
           return (
             `<tr>` +
             `<td><input type="checkbox" data-cf-sel="${r.id}" ${picked.has(r.id) && !dis ? 'checked' : ''} ${dis ? 'disabled' : ''}></td>` +
             `<td class="mono nowrap">${esc(r.date)}</td>` +
-            `<td class="nowrap small">${cross ? `<span class="badge gold" title="跨公司账户">跨公司</span> <span class="strong" style="font-weight:600">${esc(r.company_name || '')}</span> · ` : ''}${esc(r.account_label || openAccName(r))}</td>` +
+            `<td class="nowrap small">${r.company_name ? `<span class="strong" style="font-weight:600">${esc(r.company_name)}</span> · ` : ''}${esc(r.account_label || openAccName(r))}</td>` +
             `<td class="wrap small">${esc(r.counterparty)}</td>` +
             `<td class="num income">${fmtNum(r.income)}</td>` +
             `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.detail)}">${esc(r.detail) || '—'}</div></td>` +
@@ -841,7 +871,7 @@
       try {
         const res = await api('/api/collections/flows/search' + qs({
           company_id: App.state.companyId, project_code: key, q: p('q'), date_from: p('df'), date_to: p('dt'),
-          min_amount: p('min'), max_amount: p('max'), scope: p('scope') || 'own',
+          min_amount: p('min'), max_amount: p('max'), scope: p('scope') || 'all',
         }));
         rows = res.flows || [];
         picked = new Set();
@@ -861,7 +891,7 @@
       const crossN = rows.filter((r) => picked.has(r.id) && !r.linked_other && !r.linked_this && r.is_cross_company).length;
       try {
         const res = await api('/api/collections/flows/link', { method: 'POST', body: { company_id: App.state.companyId, project_code: key, flow_ids: ids } });
-        toast(`已关联 ${res.linked} 笔流水到项目「${key || '未分配项目'}」${crossN ? `（其中跨公司账户 ${crossN} 笔，已标记跨公司）` : ''}`, 'ok');
+        toast(`已关联 ${res.linked} 笔流水到项目「${key || '未分配项目'}」${crossN ? `（其中其他公司账户 ${crossN} 笔）` : ''}`, 'ok');
         m.close();
         if (onDone) onDone();
       } catch (e) { toast(e.message, 'err'); }
@@ -1674,7 +1704,7 @@
     const sel = smSelected();
     container.innerHTML =
       `<div class="page-head">` +
-      `<div><div class="page-title"><span class="num-tag">11</span>汇总查询统计</div>` +
+      `<div><div class="page-title"><span class="num-tag">12</span>汇总查询统计</div>` +
       `<div class="page-desc">按时间区间将支出小类汇总为四大类：<b>公司管理费</b>（办公用费、资质办理费、标书费、办公差旅费、公司业务费、员工福利费、工资、社保、税款缴纳）、<b>项目费用</b>（材料费、劳务费、招标费、项目管理费、项目业务费、预缴税款）、<b>车辆费用</b>（车辆款、车辆保险费、保养维修、加油卡充值）、<b>其它费用</b>（手续费、融资费）；收入统计：利息、工程款、退税退款、标书费收入。报销登记按费用类型并入对应小类。支持勾选多家公司合计汇总。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出统计表</button></div>` +
       `</div>` +

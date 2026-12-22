@@ -344,6 +344,18 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tbl tr.expense-row td:first-child { color: var(--red); }
 .tbl .w-idx { width: 46px; }
 .tbl .w-chk { width: 36px; }
+
+/* 招投标一览表：紧凑单行布局，1440 桌面无需横向滚动即可看到“操作”列 */
+.tbl.tbl-bids { table-layout: fixed; font-size: 11.5px; }
+.tbl.tbl-bids thead th { padding: 8px 4px; font-size: 11px; letter-spacing: 0; }
+.tbl.tbl-bids tbody td { padding: 7px 4px; font-size: 11.5px; overflow: hidden; }
+.tbl.tbl-bids td.wrap { min-width: 0; max-width: none; }
+.tbl.tbl-bids td.mono { font-size: 10.5px; }
+.tbl.tbl-bids td.num { font-size: 10.5px; letter-spacing: 0; }
+.tbl.tbl-bids .cell-2line { max-width: none; line-height: 1.35; word-break: break-all; }
+.tbl.tbl-bids .ellipsis { display: block; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbl.tbl-bids td.ops .btn.link { margin-left: 6px; font-size: 11.5px; padding: 0; }
+.tbl.tbl-bids td.ops .btn.link:first-child { margin-left: 0; }
 .money { font-family: var(--num); font-variant-numeric: tabular-nums; }
 .num-pos { color: #12756a; font-weight: 600; }
 .num-neg { color: #b5432f; font-weight: 600; }
@@ -1429,3 +1441,58 @@ body.mobile .user-pop-item { padding: 11px 12px; font-size: 13.5px; }
   height: 28px; font-size: 12px; border-radius: 7px; padding: 0 22px 0 8px;
   background-position: right 7px center; min-width: 104px; width: auto;
 }
+
+/* --------------------------------- v1.4.2 --------------------------------- */
+/* 导入预览表格：明细可直接修改 */
+.preview-box .input.prev-detail {
+  height: 28px; font-size: 12px; border-radius: 7px; padding: 0 8px; width: 100%; min-width: 200px;
+}
+.preview-box td.wrap:has(.prev-detail) { min-width: 200px; max-width: 300px; }
+
+/* 项目回款统计：顶部按销售公司分别统计 */
+.cl-company-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink); margin: 2px 0 8px; flex-wrap: wrap; }
+.cl-company-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.cl-company-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px 14px; }
+.cl-company-name { font-size: 12.5px; font-weight: 700; color: var(--brand-ink); display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.cl-company-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 10px; }
+.cl-company-metrics .k { display: block; font-size: 11px; color: var(--muted); }
+.cl-company-metrics .v { display: block; font-family: var(--num); font-size: 13px; font-weight: 700; color: var(--ink); margin-top: 1px; font-variant-numeric: tabular-nums; }
+.cl-company-metrics .v.income { color: #12756a; }
+.cl-company-metrics .v.expense { color: #b5432f; }
+
+/* 回款明细抽屉：加宽加高，开票信息 / 回款信息显示更多 */
+.drawer.xwide.drawer-collection { width: 1560px; max-width: 98vw; }
+.drawer-collection .drawer-head { padding: 13px 18px 10px; }
+.drawer-collection .drawer-body { padding: 12px 16px 14px; display: flex; flex-direction: column; min-height: 0; }
+.drawer-collection .cl-detail-tip { font-size: 11.5px; color: var(--muted); line-height: 1.55; margin: 0 0 9px; }
+.drawer-collection .cl-recon-cols { flex: 1 1 auto; min-height: 0; margin-top: 0; gap: 12px; align-items: stretch; }
+.drawer-collection .recon-cols.recon-cols-collection { grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); }
+.drawer-collection .recon-col { display: flex; flex-direction: column; min-height: 0; }
+.drawer-collection .recon-col .table-wrap { flex: 1 1 auto; min-height: 0; max-height: calc(100vh - 248px); overflow: auto; }
+.drawer-collection .recon-tbl thead th { position: sticky; top: 0; z-index: 2; }
+.drawer-collection .recon-head { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px !important; }
+.drawer-collection .recon-head > div { padding: 7px 12px; border-radius: 9px; }
+.drawer-collection .recon-head .v.money { font-size: 17px !important; }
+.drawer-collection .recon-tbl tbody td { padding: 6px 7px; }
+@media (max-width: 980px) {
+  .drawer-collection .recon-cols.recon-cols-collection { grid-template-columns: 1fr; }
+  .drawer-collection .recon-col .table-wrap { max-height: none; }
+}
+body.mobile .cl-company-metrics { grid-template-columns: 1fr 1fr; }
+body.mobile .drawer-collection .recon-head { grid-template-columns: 1fr 1fr; }
+
+/* v1.4.2 借账还款明细表 */
+.tbl.tbl-loans { font-size: 12px; }
+.tbl.tbl-loans thead th { padding: 8px 6px; font-size: 11.5px; line-height: 1.35; white-space: normal; text-align: center; vertical-align: middle; }
+.tbl.tbl-loans tbody td { padding: 7px 6px; font-size: 12px; vertical-align: middle; }
+.tbl.tbl-loans td.loan-grp { background: #f6faf9; border-right: 1px solid var(--line); vertical-align: middle; }
+.tbl.tbl-loans tbody tr.loan-repay-row td { background: #fcfefe; }
+.tbl.tbl-loans td.num { white-space: nowrap; }
+.tbl.tbl-loans td.ops { white-space: nowrap; }
+.tbl.tbl-loans tfoot tr.total td { padding: 9px 6px; font-weight: 700; background: #f3f7f5; border-top: 1px solid #cfdcd7; }
+.loan-flow-pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.loan-flow-pick .loan-flow-label { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.loan-flow-tag { display: inline-block; margin-top: 2px; padding: 1px 6px; font-size: 10.5px; line-height: 1.5; border-radius: 999px; background: var(--brand-soft); color: var(--brand-2); white-space: nowrap; }
+body.mobile .tbl.tbl-loans { font-size: 11px; }
+body.mobile .tbl.tbl-loans thead th { padding: 6px 4px; font-size: 10.5px; }
+body.mobile .tbl.tbl-loans tbody td { padding: 6px 4px; font-size: 11px; }

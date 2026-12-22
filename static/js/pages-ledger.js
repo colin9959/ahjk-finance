@@ -559,13 +559,15 @@
     const list = rows.slice(0, limit || 80);
     return (
       `<div class="preview-box"><table class="tbl">` +
-      `<thead><tr><th>日期</th><th>交易方名称</th><th class="num">收入</th><th class="num">支出</th><th class="num">余额</th><th>明细</th><th>${editable ? '类型（可修改）' : '类型'}</th></tr></thead><tbody>` +
+      `<thead><tr><th>日期</th><th>交易方名称</th><th class="num">收入</th><th class="num">支出</th><th class="num">余额</th><th>${editable ? '明细（可修改）' : '明细'}</th><th>${editable ? '类型（可修改）' : '类型'}</th></tr></thead><tbody>` +
       list.map((r, idx) =>
         `<tr><td class="mono nowrap">${esc(r.date)}</td><td class="wrap small">${esc(r.counterparty)}</td>` +
         `<td class="num income">${r.income ? fmtNum(r.income) : '<span class="num-zero">—</span>'}</td>` +
         `<td class="num expense">${r.expense ? fmtNum(r.expense) : '<span class="num-zero">—</span>'}</td>` +
         `<td class="num">${r.balance == null || r.balance === '' ? '<span class="num-zero">—</span>' : fmtNum(r.balance)}</td>` +
-        `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.detail)}">${esc(r.detail) || '—'}</div></td>` +
+        (editable
+          ? `<td class="wrap small"><input class="input prev-detail" type="text" data-row-detail="${idx}" maxlength="400" value="${esc(r.detail || '')}" placeholder="—" title="可直接修改明细"></td>`
+          : `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.detail)}">${esc(r.detail) || '—'}</div></td>`) +
         (editable
           ? `<td class="nowrap"><select class="select prev-type" data-row-type="${idx}" title="选择费用类型">${typeOptions(r.type || '', { activeOnly: false, emptyLabel: r.type ? null : '未分类' })}</select></td>`
           : `<td class="nowrap">${typeBadge(r.type)}</td>`) + `</tr>`
@@ -574,8 +576,12 @@
     );
   }
 
-  // 预览表格中“类型”列下拉改动后，同步写回提交用的 rows 对象
-  function bindPreviewTypeSelect(host, rows) {
+  // 预览表格中“明细”“类型”列改动后，同步写回提交用的 rows 对象（确认导入 / 覆盖旧记录均按修改后的值入库）
+  function bindPreviewEditors(host, rows) {
+    host.querySelectorAll('[data-row-detail]').forEach((inp) => {
+      const idx = Number(inp.dataset.rowDetail);
+      inp.addEventListener('input', () => { if (rows[idx]) rows[idx].detail = inp.value; });
+    });
     host.querySelectorAll('[data-row-type]').forEach((sel) => {
       const idx = Number(sel.dataset.rowType);
       const cur = (rows[idx] && rows[idx].type) || '';
@@ -650,11 +656,11 @@
             `<div class="field" style="flex:0 0 auto"><label>重复流水</label><div class="small muted" style="padding:7px 0">按“日期 + 交易方 + 金额”自动查重，已导入的不会重复入账</div></div>` +
             `</div>`;
         }
-        bodyHtml += noticeHtml('info', `系统已按摘要 / 用途 / 附言自动推断费用类型，可在下表“类型”列直接下拉修改，确认导入时按所选类型入库。预览仅显示前 80 条，共 ${p.total} 条。`);
+        bodyHtml += noticeHtml('info', `系统已按摘要 / 用途 / 附言自动推断费用类型，可在下表直接修改“明细”与“类型”（下拉选择），确认导入时按修改后的明细和类型入库。预览仅显示前 80 条，共 ${p.total} 条。`);
         bodyHtml += previewTableHtml(p.rows, 80, true);
       }
       host.innerHTML = bodyHtml;
-      bindPreviewTypeSelect(host, p.rows);
+      bindPreviewEditors(host, p.rows);
       host.querySelector('[data-repick]').addEventListener('click', resetFn);
       const na = host.querySelector('[data-new-acc]');
       if (na) na.addEventListener('click', () => { modal.close(); openAccountModal(container, null); });
@@ -771,12 +777,12 @@
       if (!sh.count) {
         html += noticeHtml('warn', '该工作表没有可导入的流水记录。');
       } else {
-        html += noticeHtml('info', '导入时会校验“日期 + 交易方 + 收入 + 支出”完全相同的已有流水，并弹出提示让你选择覆盖或跳过。费用类型可在下表“类型”列直接下拉修改。预览仅显示前 80 条。');
+        html += noticeHtml('info', '导入时会校验“日期 + 交易方 + 收入 + 支出”完全相同的已有流水，并弹出提示让你选择覆盖或跳过。可在下表直接修改“明细”与“类型”（下拉选择），确认导入或覆盖旧记录时均按修改后的明细和类型入库。预览仅显示前 80 条。');
         html += previewTableHtml(sh.rows, 80, true);
       }
       html += `<div data-conflict></div>`;
       step.innerHTML = html;
-      bindPreviewTypeSelect(step, sh.rows);
+      bindPreviewEditors(step, sh.rows);
 
       step.querySelector('[data-repick]').addEventListener('click', resetPick);
       step.querySelectorAll('[data-sheet]').forEach((b) => b.addEventListener('click', () => { curSheetIdx = Number(b.dataset.sheet); renderSheet(); }));

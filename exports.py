@@ -765,3 +765,149 @@ def bidding_workbook(rows) -> io.BytesIO:
         ws.auto_filter.ref = f"A2:P{r - 1}"
     ws.freeze_panes = "A3"
     return _save(wb)
+
+
+# ---------------------------------------------------------------------------
+# 借账还款明细表（v1.4.2，版式对应《借账还款明细表.xlsx》并新增 3% 计息列）
+# ---------------------------------------------------------------------------
+
+_LOAN_HEADERS = [
+    "序号", "借款人", "借款日期", "借款金额", "还款日期", "还款金额", "结息时间/天",
+    "年利率（自定义填写）", "产生利息", "利息合计", "剩余借款合计",
+    "按年利率3%计算未还款金额截止今日已产生利息", "备注",
+]
+_LOAN_WIDTHS = [6.0, 14.0, 12.5, 14.0, 12.5, 14.0, 10.5, 16.5, 11.5, 12.0, 13.0, 26.0, 22.0]
+_LOAN_FONT = "等线"
+
+
+def loans_workbook(groups, totals, today_str, company_name="") -> io.BytesIO:
+    """groups/totals 为 routes_loans._build_groups 的计算结果。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "借账还款明细表"
+    ncols = len(_LOAN_HEADERS)
+    for j, w in enumerate(_LOAN_WIDTHS, start=1):
+        ws.column_dimensions[get_column_letter(j)].width = w
+
+    black = Side(style="thin", color="FF000000")
+    border = Border(left=black, right=black, top=black, bottom=black)
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    money_fmt = "#,##0.00"
+    calc_fmt = "0.00"
+    date_fmt = "mm-dd-yy"
+
+    # 标题
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncols)
+    c = ws.cell(row=1, column=1, value="借账还款明细表")
+    c.font = Font(name=_LOAN_FONT, size=16, bold=True)
+    c.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 28.5
+
+    # 表头
+    for j, h in enumerate(_LOAN_HEADERS, start=1):
+        cell = ws.cell(row=2, column=j, value=h)
+        cell.font = Font(name=_LOAN_FONT, size=11, bold=True)
+        cell.alignment = center
+        cell.border = border
+    ws.row_dimensions[2].height = 42.75
+
+    bold_font = Font(name=_LOAN_FONT, size=11, bold=True)
+    base_font = Font(name=_LOAN_FONT, size=11)
+    r = 3
+    for g in groups or []:
+        rows = g.get("rows") or []
+        if not rows:
+            continue
+        start = r
+        for row in rows:
+            for j in range(1, ncols + 1):
+                cell = ws.cell(row=r, column=j)
+                cell.font = base_font
+                cell.border = border
+                cell.alignment = center
+            if row.get("kind") == "borrow":
+                if row.get("loan_date"):
+                    ws.cell(row=r, column=3, value=as_date(row["loan_date"])).number_format = date_fmt
+                if row.get("loan_amount") is not None:
+                    ws.cell(row=r, column=4, value=round(float(row["loan_amount"]), 2)).number_format = money_fmt
+            else:
+                if row.get("repay_date"):
+                    ws.cell(row=r, column=5, value=as_date(row["repay_date"])).number_format = date_fmt
+                if row.get("repay_amount") is not None:
+                    ws.cell(row=r, column=6, value=round(float(row["repay_amount"]), 2)).number_format = money_fmt
+                if row.get("days") is not None:
+                    ws.cell(row=r, column=7, value=int(row["days"])).number_format = "0"
+                if row.get("rate") is not None:
+                    ws.cell(row=r, column=8, value=float(row["rate"])).number_format = "0.00%"
+                if row.get("interest") is not None:
+                    ws.cell(row=r, column=9, value=round(float(row["interest"]), 2)).number_format = calc_fmt
+            if row.get("note"):
+                nc = ws.cell(row=r, column=13, value=row["note"])
+                nc.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            ws.row_dimensions[r].height = 23.25
+            r += 1
+        end = r - 1
+        # 组内合并列：序号 / 借款人 / 利息合计 / 剩余借款合计 / 3% 计息
+        group_cells = (
+            (1, g.get("seq")),
+            (2, g.get("borrower") or ""),
+            (10, round(float(g.get("interest_total") or 0), 2)),
+            (11, round(float(g.get("remaining_total") or 0), 2)),
+            (12, round(float(g.get("interest3_total") or 0), 2)),
+        )
+        for col, val in group_cells:
+            if end > start:
+                ws.merge_cells(start_row=start, start_column=col, end_row=end, end_column=col)
+            cell = ws.cell(row=start, column=col, value=val)
+            cell.font = base_font
+            cell.alignment = center
+            cell.border = border
+            if col in (10, 11, 12):
+                cell.number_format = calc_fmt
+
+    # 总计行
+    tr = r
+    for j in range(1, ncols + 1):
+        cell = ws.cell(row=tr, column=j)
+        cell.font = bold_font
+        cell.border = border
+        cell.alignment = center
+        cell.fill = PatternFill("solid", fgColor="F2F2F2")
+    ws.merge_cells(start_row=tr, start_column=1, end_row=tr, end_column=2)
+    ws.cell(row=tr, column=1, value="总计").font = bold_font
+    ws.cell(row=tr, column=1).alignment = center
+    tvals = {
+        4: (totals or {}).get("borrow_total", 0),
+        6: (totals or {}).get("repay_total", 0),
+        10: (totals or {}).get("interest_total", 0),
+        11: (totals or {}).get("remaining_total", 0),
+        12: (totals or {}).get("interest3_total", 0),
+    }
+    for col, val in tvals.items():
+        cell = ws.cell(row=tr, column=col, value=round(float(val or 0), 2))
+        cell.font = bold_font
+        cell.alignment = center
+        cell.number_format = calc_fmt if col >= 10 else money_fmt
+    ws.row_dimensions[tr].height = 21.75
+
+    # 说明
+    nr = tr + 2
+    ws.merge_cells(start_row=nr, start_column=1, end_row=nr, end_column=ncols)
+    note_parts = []
+    if company_name:
+        note_parts.append(f"公司：{company_name}")
+    note_parts.append(
+        "借款日期、借款金额直接搜索选择勾选流水转出金额，还款日期、还款金额直接搜索选择勾选流水转入，"
+        "结息时间、利息根据填写的利率自动计算。"
+    )
+    note_parts.append(
+        f"按年利率3%计算未还款金额截止今日已产生利息：先借先还冲减已还款本金后，"
+        f"剩余未还本金自借款日起按年利率 3% 计至统计截止日期 {today_str or ''}（天数 ÷ 365）。"
+    )
+    nc = ws.cell(row=nr, column=1, value="　".join(note_parts))
+    nc.font = Font(name=_LOAN_FONT, size=10)
+    nc.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    ws.row_dimensions[nr].height = 42.0
+
+    ws.freeze_panes = "A3"
+    return _save(wb)

@@ -1284,7 +1284,7 @@ def api_home_overview():
 
         # 财务部概览：账户余额合计 + 保证金待退还金额
         finance_overview = None
-        if is_admin or any(k in perms for k in ("ledger", "reimburse", "projects", "invoices", "parties",
+        if is_admin or any(k in perms for k in ("ledger", "loans", "reimburse", "projects", "invoices", "parties",
                                                  "collections", "guarantee", "summary")):
             accounts = accounts_with_stats(conn, cid)
             balance = _r2(sum(float(a.get("current_balance") or 0) for a in accounts))
