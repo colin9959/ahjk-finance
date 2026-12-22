@@ -1320,6 +1320,47 @@ def api_home_overview():
                 "warn_items": cert["warn_items"][:8],
             }
 
+        # 业务部概览：招投标开标临期提醒（是否参与=是、开标日未过；剩余 ≤3 天紧急临期，4–10 天临近）
+        business_overview = None
+        if is_admin or "bidding" in perms:
+            today = date.today()
+            bid_items = []
+            for r in conn.execute(
+                """SELECT id, date, time, project_name, region, owner_unit, control_price
+                   FROM bids WHERE company_id=? AND participated='是' AND date<>''""", (cid,)
+            ).fetchall():
+                d = parse_date(r["date"]) or ""
+                if not d:
+                    continue
+                try:
+                    dd = date.fromisoformat(d)
+                except ValueError:
+                    continue
+                days = (dd - today).days
+                if days < 0 or days > 10:
+                    continue
+                bid_items.append({
+                    "id": r["id"],
+                    "project_name": r["project_name"] or "",
+                    "date": d,
+                    "time": r["time"] or "",
+                    "region": r["region"] or "",
+                    "owner_unit": r["owner_unit"] or "",
+                    "control_price": _r2(r["control_price"]) if r["control_price"] is not None else None,
+                    "days_left": days,
+                    "level": "urgent" if days <= 3 else "soon",
+                })
+            bid_items.sort(key=lambda x: (x["date"], x["time"] or "99:99", x["id"]))
+            urgent_n = sum(1 for x in bid_items if x["level"] == "urgent")
+            business_overview = {
+                "urgent_count": urgent_n,
+                "soon_count": len(bid_items) - urgent_n,
+                "total": len(bid_items),
+                "urgent_days": 3,
+                "soon_days": 10,
+                "items": bid_items,
+            }
+
         # 审批待办：财务部待办（上传回单 / 发票）、工程部采购待办（申请人上传收货单）、待我审批
         todos = todos_for_home(conn, cid, row)
         user_public = {
@@ -1340,6 +1381,9 @@ def api_home_overview():
         elif d["key"] == "general":
             ov = general_overview
             visible = is_admin or bool(mods)
+        elif d["key"] == "business":
+            ov = business_overview
+            visible = is_admin or bool(mods) or business_overview is not None
         else:
             ov = None
             visible = is_admin or bool(mods)
@@ -1347,7 +1391,7 @@ def api_home_overview():
             continue
         departments.append({
             "key": d["key"], "name": d["name"], "desc": d["desc"],
-            "modules": mods, "overview": ov if (d["key"] != "business") else None,
+            "modules": mods, "overview": ov,
         })
     return jsonify(
         ok=True,

@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""银行流水、日常流水表、项目编码表、报销表、电子发票 PDF 的识别解析。"""
+"""银行流水、日常流水表、项目编码表、报销表、电子发票 PDF、招标公告的识别解析。"""
 import csv
 import io
 import re
 import unicodedata
+import zipfile
 from datetime import date, datetime, time, timedelta
+from html import unescape
 from html.parser import HTMLParser
 
 import pdfplumber
@@ -922,6 +924,490 @@ def parse_bidding_workbook(filename: str, data: bytes):
         return {"sheet": sh["name"], "header_row": header_idx + 1, "rows": parsed,
                 "total": len(parsed), "other_sheets": other}
     raise ValueError("未找到招投标一览表：需要包含“项目名称、区域、业主单位、控制价”等表头的工作表。")
+
+
+# ---------------------------------------------------------------------------
+# 招标公告识别（招投标一览表 → 导入招标公告）
+# 纯规则抽取：支持 PDF / Word(.docx) / HTML / TXT / 粘贴正文；多标段拆成多行。
+# ---------------------------------------------------------------------------
+
+_ANN_DATE = r"(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})\s*日?"
+_ANN_TIME = r"(\d{1,2})\s*[点:：时]\s*(\d{1,2})?"
+_ANN_NUM = r"(\d[\d,，]*(?:\.\d+)?)"
+_ANN_LOT_MARK = (
+    r"(?:(?:第\s*)?[一二三四五六七八九十百\d]{1,3}\s*(?:标段|标项|标包|分包|包)"
+    r"|(?:标段|标项|标包|分包|包)\s*第?\s*[一二三四五六七八九十百\d]{1,3})"
+)
+
+
+def _ann_looks_like_html(raw: str) -> bool:
+    head = (raw or "")[:5000]
+    return bool(re.search(r"<(?:!doctype\s+html|html|head|body|meta|div|p|table|br|span|script|h[1-6])\b", head, re.I))
+
+
+def _ann_html_to_text(html: str) -> str:
+    """网页 HTML → 纯文本：取 <title> 首段作标题行，去掉 script/style，块级标签换行。"""
+    title = ""
+    m = re.search(r"(?is)<title[^>]*>(.*?)</title>", html)
+    if m:
+        t = re.sub(r"<[^>]+>", "", m.group(1))
+        t = unescape(t).replace("\u3000", " ").replace("\xa0", " ")
+        t = re.sub(r"\s+", " ", t).strip()
+        t = re.split(r"[_|｜]", t)[0].strip()
+        t = re.split(r"\s+[-—–]\s+", t)[0].strip()
+        if len(t) >= 4:
+            title = t
+    s = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", html)
+    s = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>|</h[1-6]>|</table>|</section>", "\n", s)
+    s = re.sub(r"(?s)<[^>]+>", " ", s)
+    s = unescape(s)
+    s = s.replace("\u3000", " ").replace("\xa0", " ")
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in s.splitlines()]
+    body = [ln for ln in lines if ln]
+    if title:
+        if not body or title not in body[0]:
+            body.insert(0, title)
+    return "\n".join(body)
+
+
+def _ann_clean_lines(raw: str) -> str:
+    s = (raw or "").replace("\u3000", " ").replace("\xa0", " ")
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in s.splitlines()]
+    return "\n".join(ln for ln in lines if ln)
+
+
+def _ann_norm(s: str) -> str:
+    s = s.replace("：", ":").replace("（", "(").replace("）", ")")
+    s = re.sub(r"[ \t]+", " ", s)
+    return s
+
+
+def _ann_money(text: str, unit: str) -> float:
+    try:
+        v = float(str(text).replace(",", "").replace("，", ""))
+    except (TypeError, ValueError):
+        return 0.0
+    if unit == "万元":
+        v *= 10000
+    elif unit == "亿元":
+        v *= 100000000
+    return round(v, 2)
+
+
+def _ann_iso(y, mo, d) -> str:
+    try:
+        return date(int(y), int(mo), int(d)).strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        return ""
+
+
+def _ann_hhmm(hh, mm) -> str:
+    if hh is None or hh == "":
+        return ""
+    try:
+        h, m = int(hh), int(mm or 0)
+    except (TypeError, ValueError):
+        return ""
+    if 0 <= h < 24 and 0 <= m < 60:
+        return f"{h:02d}:{m:02d}"
+    return ""
+
+
+def _ann_head_text(text: str) -> str:
+    """取公告标题：前 80 行中「以公告/公示/邀请/磋商/谈判结尾」且像标题的完整行，取最长的一行。"""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    cands = []
+    for s in lines[:80]:
+        if len(s) < 8 or len(s) > 120:
+            continue
+        if not re.search(r"(公告|公示|邀请|磋商|谈判)$", s):
+            continue
+        if re.search(r"(招标预告|标书下载|拟建项目|核实项目|跟踪项目|VIP项目|App下载|导出Word)", s):
+            continue  # 导航菜单串
+        cands.append(s)
+    gg = [s for s in cands if "公告" in s]
+    if gg:
+        return max(gg, key=len)
+    if cands:
+        return max(cands, key=len)
+    return "\n".join(lines[:6])[:400]
+
+
+def _ann_detect_type(text: str, head: str):
+    """返回 (公告类型文案, kind)；kind: tender / reject（更正公告、结果公告不处理）。"""
+    head = head or _ann_head_text(text)
+    reject_rules = (
+        ("更正公告", ("更正公告", "更正事项", "更正内容")),
+        ("更正公告", ("变更公告", "澄清公告", "答疑公告", "补遗公告", "澄清文件", "答疑文件")),
+        ("中标结果公告", ("中标结果", "中标（成交）结果", "中标(成交)结果", "成交结果", "结果公告", "中标公告")),
+        ("中标候选人公示", ("中标候选人",)),
+        ("终止公告", ("终止公告", "废标公告", "流标公告", "异常公告")),
+    )
+    for label, kws in reject_rules:
+        if any(k in head for k in kws):
+            return label, "reject"
+    if "更正" in head or "变更" in head:
+        return "更正公告", "reject"
+    head_rules = (
+        ("竞争性磋商", "竞争性磋商公告"), ("竞争性谈判", "竞争性谈判公告"),
+        ("询价", "询价公告"), ("单一来源", "单一来源公示"), ("公开招标", "公开招标公告"),
+        ("邀请招标", "邀请招标公告"),
+    )
+    for kw, label in head_rules:
+        if kw in head:
+            return label, "tender"
+    # 标题只写“采购公告 / 招标公告”时，再看正文里的文件/会议措辞判定采购方式（不扫导航区）
+    body = text[:6000]
+    if "磋商文件" in body or "磋商时间" in body or "竞争性磋商" in body:
+        return "竞争性磋商公告", "tender"
+    if "谈判文件" in body or "谈判时间" in body or "竞争性谈判" in body:
+        return "竞争性谈判公告", "tender"
+    return ("采购公告" if "采购" in head else "招标公告"), "tender"
+
+
+def _ann_title_name(head: str) -> str:
+    s = (head or "").splitlines()[0] if (head or "").strip() else ""
+    if not re.search(r"(公告|公示|邀请)", s):
+        return ""
+    s = re.sub(r"^[\[【][^\]】]{0,14}[\]】]\s*", "", s).strip()
+    s = re.sub(
+        r"(?:公开招标|邀请招标|竞争性磋商|竞争性谈判|询价|单一来源|采购|招标|磋商|谈判)?(?:公告|公示|邀请)$",
+        "", s)
+    return s.strip(" ：:、-—")
+
+
+def _ann_extract_open_dt(text: str):
+    """开标 / 截止时间：优先带具体时间的匹配；只有日期没有时间的先记下作兜底。"""
+    fallback = ("", "")
+    for label in ("开标时间", "响应文件开启时间", "响应文件开启", "磋商时间", "谈判时间",
+                  "提交投标文件截止时间", "递交投标文件截止时间", "投标文件递交截止时间",
+                  "投标截止时间", "响应文件提交截止时间", "响应文件递交截止时间",
+                  "提交响应文件截止时间", "递交响应文件截止时间", "截止时间"):
+        m = re.search(
+            label + r"[\s\S]{0,30}?" + _ANN_DATE + r"(?:[^\d]{0,6}" + _ANN_TIME + r")?", text)
+        if m and m.group(1):
+            d = _ann_iso(m.group(1), m.group(2), m.group(3))
+            if not d:
+                continue
+            tm = _ann_hhmm(m.group(4), m.group(5))
+            if tm:
+                return d, tm
+            if not fallback[0]:
+                fallback = (d, "")
+    return fallback
+
+
+def _ann_extract_price(text: str):
+    rules = (
+        ("最高投标限价", "最高限价"), ("最高限价", "最高限价"), ("招标控制价", "招标控制价"),
+        ("采购控制价", "控制价"), ("控制价", "控制价"),
+        ("采购预算", "预算金额"), ("预算金额", "预算金额"), ("项目预算", "预算金额"),
+        ("预算总价", "预算金额"),
+    )
+    for label, kind in rules:
+        m = re.search(
+            label + r"\s*(?:\([^)]{0,10}\))?\s*[:：]?\s*(?:人民币)?\s*" + _ANN_NUM
+            + r"\s*[（(]?(亿元|万元|元)[）)]?", text)
+        if m and m.group(1):
+            amt = _ann_money(m.group(1), m.group(2) or "元")
+            if amt > 0:
+                return amt, kind
+    return None, ""
+
+
+def _ann_extract_fee(text: str):
+    """文件（标书）售价：免费返回 0.0，未提及返回 None。"""
+    if (re.search(r"(?:售价|费用|工本费|标书费)\s*[:：]?\s*(?:人民币)?\s*(?:免费|0(?:\.0+)?\s*元)", text)
+            or re.search(r"(?:采购|招标|磋商|谈判)?文件\s*(?:售价|费用)?\s*[:：]?\s*免费", text)
+            or "免费获取" in text or "文件不收费" in text
+            or re.search(r"不收取(?:任何)?(?:采购|招标|磋商|谈判)?(?:文件|标书)费", text)):
+        return 0.0
+    m = re.search(
+        r"(?:售价|标书费|工本费|每套|每份)\s*[:：]?\s*(?:人民币)?\s*" + _ANN_NUM + r"\s*(万元|元)?", text)
+    if m and m.group(1):
+        amt = _ann_money(m.group(1), m.group(2) or "元")
+        if amt >= 0:
+            return amt
+    return None
+
+
+def _ann_clean_unit(v: str) -> str:
+    s = re.split(r"\s{2,}|地址|联系人|联系电话|联系方式|电话|邮编|电子邮箱|开户行|账号|项目联系人", v or "")[0]
+    return s.strip(" ：:；;，,。.、")
+
+
+def _ann_region_from_text(s: str) -> str:
+    """从地址/地点文本里取最具体的行政区（去掉“开发区/小区”等非行政区后缀）。"""
+    toks = re.findall(r"[\u4e00-\u9fa5]{2,6}?(?:市|区|县)", s or "")
+    toks = [re.sub(r"^[\u4e00-\u9fa5]{2,3}省", "", x) for x in toks]
+    good = [x for x in toks if not re.search(r"(开发区|高新区|示范区|工业园|小区|社区|园区|校区|片区|景区|库区)", x)]
+    if good:
+        return good[-1]
+    return toks[-1] if toks else ""
+
+
+def _ann_single_base(t: str, head: str):
+    r = {}
+    # 项目名称
+    m = re.search(r"(?:采购项目名称|招标项目名称|工程名称|项目名称)\s*[:：]\s*([^\n]+)", t)
+    if m:
+        name = re.sub(r"^[（(][^）)]*[）)]\s*", "", m.group(1))
+        name = re.split(r"\s{2,}|\s+(?=项目编号|采购编号|招标编号|采购人|招标人|预算|最高限价|采购方式)", name)[0]
+        name = name.strip(" ：:；;。")
+    else:
+        name = _ann_title_name(head)
+    r["project_name"] = name[:300]
+    # 采购人 / 招标人
+    owner = ""
+    m = re.search(r"(?:采购人|招标人|采购单位|项目单位)(?:名称|信息)?[\s\S]{0,30}?(?:名\s*称)?\s*[:：]\s*([^\n]+)", t)
+    if m:
+        owner = _ann_clean_unit(m.group(1))
+    if not owner:
+        m = re.search(r"(?:采购人|招标人)(?:信息)?[^\n]{0,10}\n\s*名\s*称\s*[:：]\s*([^\n]+)", t)
+        if m:
+            owner = _ann_clean_unit(m.group(1))
+    r["owner_unit"] = owner[:200]
+    # 区域
+    region = ""
+    m = re.search(r"【([^】]{2,8}(?:区|县|市))】", t)
+    if m:
+        region = m.group(1)
+    if not region:
+        for label in ("项目地点", "建设地点", "所属地区", "项目所在地"):
+            m = re.search(label + r"\s*[:：]\s*([^\n]+)", t)
+            if m:
+                region = _ann_region_from_text(m.group(1)) or _ann_clean_unit(m.group(1))[:20]
+                break
+    if not region:
+        m = re.search(r"(?:地\s*址)\s*[:：]\s*([^\n]*(?:省|市|区|县)[^\n]*)", t)
+        if m:
+            region = _ann_region_from_text(m.group(1)) or _ann_clean_unit(m.group(1))[:20]
+    r["region"] = region[:60]
+    r["date"], r["time"] = _ann_extract_open_dt(t)
+    r["control_price"], r["price_kind"] = _ann_extract_price(t)
+    r["bid_doc_fee"] = _ann_extract_fee(t)
+    return r
+
+
+def _ann_lot_header_matches(t: str):
+    """多标段公告：找出各标段标题位置，返回 [(pos, label)]；不足 2 个不同标段返回 []。"""
+    def valid_start(s: int, label: str) -> bool:
+        if s > 0 and t[s - 1] == "分" and not label.startswith("分"):
+            return False  # “分2标段”不是标段标题
+        return True
+
+    def uniq(items):
+        seen, out = set(), []
+        for pos, lab in items:
+            k = re.sub(r"\s+", "", lab)
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append((pos, lab))
+        return out
+
+    line_re = re.compile(
+        r"(?m)^[ \t]*(?:[（(]?[一二三四五六七八九十\d]{1,3}[）)]?[、.．]?[ \t]*)?"
+        r"(" + _ANN_LOT_MARK + r")(?![一二三四五六七八九十百\d])"
+        r"(?=[ \t]*(?:[:：、.．\-—]|名称|内容|编号|预算|最高限价|控制价|金额|标段名称|标包名称|工程|项目|施工|采购|服务|货物|[（(]|[ \t]|$))"
+    )
+    cands = []
+    for m in line_re.finditer(t):
+        lab = m.group(1).strip()
+        if not valid_start(m.start(1), lab):
+            continue
+        cands.append((m.start(), lab))
+    cands = uniq(cands)
+    if len(cands) >= 2:
+        return cands
+    # 行内写法：“标段一：xxx；标段二：yyy”
+    inline_re = re.compile(r"(" + _ANN_LOT_MARK + r"[ \t]*)[:：]")
+    cands2 = []
+    for m in inline_re.finditer(t):
+        lab = m.group(1).strip()
+        if not valid_start(m.start(1), lab):
+            continue
+        cands2.append((m.start(), lab))
+    cands2 = uniq(cands2)
+    if len(cands2) >= 2:
+        return cands2
+    return []
+
+
+def _ann_lot_unlabeled_price(seg: str):
+    """标段段落里没有“最高限价/预算”等标注时，从表格/行文里的金额兜底（如表格单元格 1800000）。"""
+    m = re.search(r"(?:人民币)?\s*" + _ANN_NUM + r"\s*(亿元|万元|元)", seg)
+    if m and m.group(1):
+        prefix = seg[max(0, m.start() - 8):m.start()]
+        if not re.search(r"(保证金|履约|质保|代理服务|中标服务|报名)", prefix):
+            v = _ann_money(m.group(1), m.group(2))
+            if v > 0:
+                return v
+    for mm in re.finditer(r"(?<![\d.,\-/])(\d{4,}(?:\.\d+)?)(?![\d.,\-/])", seg[:240]):
+        v = float(mm.group(1))
+        if 1900 <= v <= 2100:  # 年份
+            continue
+        if v >= 1000:
+            return round(v, 2)
+    return None
+
+
+def _ann_lot_first_line_name(seg: str, label: str) -> str:
+    first = seg.split("\n", 1)[0]
+    idx = first.find(label)
+    rest = first[idx + len(label):] if idx >= 0 else first
+    rest = re.sub(r"^[\s（(]*[）)]?[\s：:、.．\-—]*", "", rest)
+    rest = re.split(r"[（(]|[；;。，,]|最高限价|最高投标限价|招标控制价|控制价|预算金额|项目预算|采购预算|预算|金额|工期|数量|单位|备注|招标文件|采购文件", rest)[0]
+    rest = re.sub(r"[\s\d.,，、：:\-—]+$", "", rest)
+    return rest.strip(" ：:、-—（）()")
+
+
+def _ann_lot_name(seg: str, label: str) -> str:
+    m = re.search(r"(?:标段|标项|标包|分包|包)\s*(?:名称|内容|项目名称)\s*[:：]\s*([^\n；;。]+)", seg)
+    if m:
+        return m.group(1).strip()[:120]
+    nm = _ann_lot_first_line_name(seg, label)
+    if 2 <= len(nm) <= 80 and re.search(r"[\u4e00-\u9fa5]{2,}", nm):
+        # 排除“标段一”这类纯标记或只有数字/标点的内容
+        if not re.fullmatch(r"[（(]?[一二三四五六七八九十百\d]{1,3}[）)]?", nm):
+            return nm
+    return ""
+
+
+def _ann_rows(t: str, base: dict):
+    """单标段返回 1 行；多标段按标段拆成多行。"""
+    marks = _ann_lot_header_matches(t)
+    if not marks:
+        return [_ann_make_row(base, base["project_name"], base["control_price"], base["bid_doc_fee"],
+                              base["date"], base["time"], "")]
+    rows = []
+    for i, (pos, label) in enumerate(marks):
+        end = marks[i + 1][0] if i + 1 < len(marks) else len(t)
+        seg = t[pos:end]
+        lot_name = _ann_lot_name(seg, label)
+        price, kind = _ann_extract_price(seg)
+        if price is None:
+            price = _ann_lot_unlabeled_price(seg)
+            if price is not None:
+                kind = ""
+        fee = _ann_extract_fee(seg)
+        if fee is None:
+            fee = base["bid_doc_fee"]
+        d, tm = _ann_extract_open_dt(seg)
+        if not d:
+            d, tm = base["date"], base["time"]
+        r_name = base["project_name"]
+        if r_name:
+            if lot_name:
+                full = f"{r_name}（{lot_name}）" if re.search(r"(标段|标项|标包|分包|包)", lot_name) \
+                    else f"{r_name}（{label}：{lot_name}）"
+            else:
+                full = f"{r_name}（{label}）"
+        else:
+            full = f"{lot_name}（{label}）" if lot_name else label
+        rows.append(_ann_make_row(base, full, price, fee, d, tm, kind))
+    return rows
+
+
+def _ann_make_row(base: dict, name: str, price, fee, d: str, tm: str, kind: str):
+    return {
+        "date": d or "",
+        "time": tm or "",
+        "project_name": (name or "").strip()[:300],
+        "region": base.get("region", ""),
+        "owner_unit": base.get("owner_unit", ""),
+        "control_price": price,
+        "bid_price": None,
+        "participated": "",
+        "bidder_unit": "",
+        "winner_unit": "",
+        "remark": "",
+        "signup_fee": None,
+        "guarantee_fee": None,
+        "bid_doc_fee": fee,
+        "qualification_fee": None,
+    }
+
+
+def parse_bidding_announcement_text(raw: str):
+    """解析招标/采购/磋商/谈判公告正文（纯文本或 HTML 源码）→ 招投标一览表行。"""
+    raw = raw or ""
+    if _ann_looks_like_html(raw):
+        text = _ann_html_to_text(raw)
+    else:
+        text = _ann_clean_lines(raw)
+    t = _ann_norm(text)
+    head = _ann_head_text(t)
+    label, kind = _ann_detect_type(t, head)
+    if kind == "reject":
+        raise ValueError(f"识别到该公告为「{label}」，暂不支持导入（仅支持招标 / 采购 / 磋商 / 谈判 / 询价类公告）")
+    base = _ann_single_base(t, head)
+    rows = _ann_rows(t, base)
+    rows = [r for r in rows if r.get("project_name")]
+    if not rows:
+        raise ValueError("未能识别到项目名称，请检查公告内容是否完整（需包含“项目名称”或标题中带项目名）")
+    warnings = []
+    if not any(r.get("date") for r in rows):
+        warnings.append("未识别到开标时间，请在预览表中手动填写开标日期 / 时间")
+    if all(r.get("control_price") is None for r in rows):
+        warnings.append("未识别到最高限价 / 预算金额，请在预览表中手动填写控制价")
+    return {
+        "rows": rows,
+        "total": len(rows),
+        "announcement_type": label,
+        "warnings": warnings,
+    }
+
+
+def _ann_pdf_text(data: bytes) -> str:
+    try:
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            parts = [(pg.extract_text() or "") for pg in pdf.pages[:60]]
+    except Exception as e:
+        raise ValueError(f"PDF 文件读取失败：{e}")
+    text = "\n".join(parts)
+    if len(re.sub(r"\s+", "", text)) < 30:
+        raise ValueError("该 PDF 未提取到文字内容（可能是扫描件或图片版），请用浏览器打开后复制公告正文，改用「粘贴正文」识别")
+    return text
+
+
+def _ann_docx_text(data: bytes) -> str:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+    except Exception:
+        raise ValueError("Word 文件读取失败，请确认文件为 .docx 格式且未损坏")
+    xml = re.sub(r"(?i)</w:p>", "\n", xml)
+    xml = re.sub(r"(?i)<w:tab[^>]*/>", " ", xml)
+    xml = re.sub(r"(?i)<w:br[^>]*/>", "\n", xml)
+    s = re.sub(r"<[^>]+>", "", xml)
+    return unescape(s)
+
+
+def parse_bidding_announcement(filename: str, data: bytes):
+    """按文件解析招标公告：支持 PDF、.docx、.html/.htm、.txt。"""
+    fname = filename or ""
+    ext = fname.lower().rsplit(".", 1)[-1] if "." in fname else ""
+    if data[:5] == b"%PDF" or ext == "pdf":
+        text = _ann_pdf_text(data)
+    elif data[:4] == b"\xd0\xcf\x11\xe0" or ext == "doc":
+        raise ValueError("暂不支持旧版 .doc 格式的 Word 文件，请另存为 .docx 或 PDF 后再上传")
+    elif data[:2] == b"PK":
+        is_docx = False
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                is_docx = "word/document.xml" in z.namelist()
+        except Exception:
+            is_docx = False
+        if not is_docx:
+            raise ValueError("Excel 表格请使用「导入表格」功能；导入招标公告仅支持 PDF / Word(.docx) / HTML / TXT 文件或粘贴正文")
+        text = _ann_docx_text(data)
+    else:
+        raw = _decode_text(data)
+        if ext in ("xls", "xlsx"):
+            raise ValueError("Excel 表格请使用「导入表格」功能；导入招标公告仅支持 PDF / Word(.docx) / HTML / TXT 文件或粘贴正文")
+        text = _ann_html_to_text(raw) if _ann_looks_like_html(raw) else raw
+    return parse_bidding_announcement_text(text)
 
 
 # ---------------------------------------------------------------------------

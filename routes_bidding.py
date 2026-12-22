@@ -2,9 +2,14 @@
 """业务部：招投标一览表（字段对应《招投标一览表.xlsx》投标信息汇总表）。
 
 支持：列表查询（区域 / 业主单位 / 投标单位 / 中标单位 / 关键字筛选）、新增、修改、删除、
-按原表格式导入预览与提交、按原表版式导出 Excel。
+按原表格式导入预览与提交、导入招标公告（PDF / 粘贴正文 / 网址抓取，规则识别，多标段拆行）、按原表版式导出 Excel。
 """
+import ipaddress
 import re
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime
 
 from flask import Blueprint, jsonify, request
@@ -12,7 +17,15 @@ from flask import Blueprint, jsonify, request
 import exports as xls
 from core import body, get_company_or_404, query_int, xlsx_response
 from db import db_session, now_str
-from parsers import clean_text, parse_bidding_workbook, parse_date, to_float
+from parsers import (
+    _decode_text,
+    clean_text,
+    parse_bidding_announcement,
+    parse_bidding_announcement_text,
+    parse_bidding_workbook,
+    parse_date,
+    to_float,
+)
 
 bp = Blueprint("bidding", __name__)
 
@@ -233,6 +246,126 @@ def api_bid_import_preview():
     return jsonify(ok=True, **parsed, filename=f.filename)
 
 
+def _ann_validate_url(url: str) -> str:
+    u = clean_text(url)[:1000]
+    if not u:
+        raise ValueError("请填写公告网址")
+    if "://" not in u:
+        u = "https://" + u
+    p = urllib.parse.urlparse(u)
+    if p.scheme not in ("http", "https"):
+        raise ValueError("网址仅支持 http / https 协议")
+    if not p.hostname:
+        raise ValueError("网址格式不正确，请填写完整的网页地址")
+    return u
+
+
+def _ann_check_public_host(host: str):
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        raise ValueError(f"无法解析网址域名：{host}，请检查网址是否正确")
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        except ValueError:
+            continue
+        if getattr(ip, "ipv4_mapped", None):
+            ip = ip.ipv4_mapped
+        if not ip.is_global:
+            raise ValueError("仅支持抓取公网网址的公告页面（本机 / 内网地址不可用）")
+
+
+class _AnnSafeRedirect(urllib.request.HTTPRedirectHandler):
+    """跟随跳转时逐跳校验目标地址，避免被跳转到内网。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = _ann_validate_url(newurl)
+        _ann_check_public_host(urllib.parse.urlparse(u).hostname)
+        return super().redirect_request(req, fp, code, msg, headers, u)
+
+
+def _fetch_announcement_url(url: str):
+    """抓取公网招标公告页面（HTML 或 PDF 链接）并识别。受反爬限制时给出粘贴正文的提示。"""
+    u = _ann_validate_url(url)
+    _ann_check_public_host(urllib.parse.urlparse(u).hostname)
+    req = urllib.request.Request(u, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/pdf,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    })
+    opener = urllib.request.build_opener(_AnnSafeRedirect)
+    try:
+        with opener.open(req, timeout=18) as resp:
+            ctype = resp.headers.get("Content-Type") or ""
+            charset = resp.headers.get_content_charset()
+            raw = resp.read(4 * 1024 * 1024 + 1)
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 412, 429, 520, 521, 522, 523, 524, 503):
+            raise ValueError(
+                f"目标网站限制了自动抓取（HTTP {e.code}，可能有反爬验证）。"
+                "请用浏览器打开该网址，复制公告正文后改用「粘贴正文」识别")
+        raise ValueError(f"网页打开失败（HTTP {e.code}），请检查网址是否正确")
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"网页读取失败：{e}（请检查网络或改用「粘贴正文」识别）")
+    if len(raw) > 4 * 1024 * 1024:
+        raise ValueError("网页内容超过 4MB，请用浏览器打开后复制公告正文改用「粘贴正文」识别")
+    if raw[:5] == b"%PDF":
+        return parse_bidding_announcement("download.pdf", raw)
+    head = raw[:6000].decode("utf-8", "ignore").lower()
+    if ("__jsl_clearance" in head or "jiasule" in head or "加速乐" in head
+            or "yunsuo" in head or "__jsl_" in head):
+        raise ValueError("目标网站有反爬验证（如加速乐 / 云锁等），程序无法直接抓取。请用浏览器打开该网址，复制公告正文后改用「粘贴正文」识别")
+    if charset:
+        try:
+            text = raw.decode(charset, errors="replace")
+        except LookupError:
+            text = _decode_text(raw)
+    else:
+        m = re.search(rb"charset=[\"']?([A-Za-z0-9_\-]+)", raw[:4000], re.I)
+        if m:
+            try:
+                text = raw.decode(m.group(1).decode("ascii", "ignore"), errors="replace")
+            except LookupError:
+                text = _decode_text(raw)
+        else:
+            text = _decode_text(raw)
+    visible = re.sub(r"\s+", "", re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", text))
+    visible = re.sub(r"<[^>]+>", "", visible)
+    if len(visible) < 60:
+        raise ValueError("未能从该网页提取到公告正文（页面可能依赖脚本加载或需要登录），请用浏览器打开后复制正文改用「粘贴正文」识别")
+    return parse_bidding_announcement_text(text)
+
+
+@bp.post("/api/bids/import/announcement/preview")
+def api_bid_announcement_preview():
+    """导入招标公告预览：上传文件（file）/ 粘贴正文（text）/ 网址（url）三选一。"""
+    f = request.files.get("file")
+    if f and f.filename:
+        data = f.read(30 * 1024 * 1024 + 1)
+        if len(data) > 30 * 1024 * 1024:
+            raise ValueError("公告文件超过 30MB，请压缩或改用「粘贴正文」识别")
+        parsed = parse_bidding_announcement(f.filename, data)
+        source = f.filename
+    else:
+        data = body() or {}
+        url = clean_text(data.get("url"))
+        if url:
+            parsed = _fetch_announcement_url(url)
+            source = url
+        else:
+            text = str(data.get("text") or "")
+            if not text.strip():
+                raise ValueError("请上传公告文件、粘贴公告正文，或填写公告网址")
+            if len(text) > 600000:
+                raise ValueError("粘贴的正文过长，请只复制公告正文部分再试")
+            parsed = parse_bidding_announcement_text(text)
+            source = "粘贴正文"
+    return jsonify(ok=True, **parsed, source=source)
+
+
 @bp.post("/api/bids/import/commit")
 def api_bid_import_commit():
     data = body()
@@ -244,11 +377,14 @@ def api_bid_import_commit():
     with db_session() as conn:
         get_company_or_404(conn, cid)
         existing = set()
+        existing_pairs = set()
         for r in conn.execute(
             """SELECT date, time, project_name, region, owner_unit, bidder_unit, winner_unit, control_price, bid_price
                FROM bids WHERE company_id=?""", (cid,),
         ).fetchall():
-            existing.add(_bid_dedupe_key(dict(r)))
+            rr = dict(r)
+            existing.add(_bid_dedupe_key(rr))
+            existing_pairs.add((clean_text(rr.get("project_name")), clean_text(rr.get("date"))))
         ts = now_str()
         for raw in rows:
             try:
@@ -260,7 +396,14 @@ def api_bid_import_commit():
             if key in existing:
                 skipped += 1
                 continue
+            # 公告导入的行没有投标/中标信息：同一项目 + 同一开标日期已存在（即使已人工补录投标单位等）也视为重复
+            if (not p["bidder_unit"] and not p["winner_unit"] and p["bid_price"] is None
+                    and p["date"] and (p["project_name"], p["date"]) in existing_pairs):
+                skipped += 1
+                continue
             existing.add(key)
+            if p["date"]:
+                existing_pairs.add((p["project_name"], p["date"]))
             conn.execute(
                 """INSERT INTO bids(company_id, date, time, project_name, region, owner_unit, control_price, bid_price,
                    participated, bidder_unit, winner_unit, remark, signup_fee, guarantee_fee, bid_doc_fee, qualification_fee,

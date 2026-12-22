@@ -115,8 +115,39 @@
     return stats + todoHtml;
   }
 
-  function businessBlock() {
-    return `<div class="dept-note">按项目编码独立建立结算台账（进项税差额、成本票差额、支付与发票剩余金额、库存金额等），首页不显示概览。</div>`;
+  function businessBlock(d) {
+    const ov = d && d.overview;
+    if (!ov) {
+      return `<div class="dept-note">招投标一览表 · 合作项目结算台账（进项税差额、成本票差额、支付与发票剩余金额、库存金额等）。</div>`;
+    }
+    const items = ov.items || [];
+    const total = Number(ov.total || 0);
+    const urgent = Number(ov.urgent_count || 0);
+    const soonOnly = Number(ov.soon_count || 0);
+    const limit = 5;
+    const more = Math.max(0, total - limit);
+    const list = items.length
+      ? `<div class="dept-alert-list">` + items.slice(0, limit).map((x) => {
+          const days = Number(x.days_left || 0);
+          const tail = days <= 0 ? '今天开标' : `剩 ${days} 天`;
+          const isUrgent = x.level === 'urgent';
+          return (
+            `<a class="dept-alert-item" href="#/bidding" title="${esc(x.project_name || '')}">` +
+            `<span class="badge ${isUrgent ? 'red' : 'gold'}">${isUrgent ? '临期' : '临近'}</span>` +
+            `<span class="dept-alert-name ellipsis">${esc(x.project_name || '—')}</span>` +
+            `<span class="dept-alert-date mono">${esc(x.date || '')}${x.time ? ' ' + esc(x.time) : ''} · ${tail}</span>` +
+            `</a>`
+          );
+        }).join('') +
+        (more ? `<div class="small muted dept-alert-more">还有 ${more} 项 10 天内开标，点击首页业务部或招投标一览表查看全部…</div>` : '') +
+        `</div>`
+      : `<div class="dept-ok">${ico('check')}近 10 天内暂无“是否参与 = 是”项目的开标</div>`;
+    return (
+      `<div class="dept-stats">` +
+      `<a class="dept-stat" href="#/bidding"><span class="label">3 天内临期开标</span><span class="value ${urgent ? 'danger' : ''}">${urgent}<small> 项</small></span><span class="sub">剩余 ≤3 天（含今天）· 是否参与 = 是</span><span class="dept-stat-go">查看招投标一览表 ${ico('arrow', 12)}</span></a>` +
+      `<a class="dept-stat" href="#/bidding"><span class="label">10 天内即将开标</span><span class="value ${total ? 'warn' : ''}">${total}<small> 项</small></span><span class="sub">其中 3 天内临期 ${urgent} 项 · 4–10 天临近 ${soonOnly} 项</span><span class="dept-stat-go">查看招投标一览表 ${ico('arrow', 12)}</span></a>` +
+      `</div>` + list
+    );
   }
 
   function purchaseBlock(d, data) {
@@ -165,9 +196,34 @@
     const depts = data.departments || [];
     const fin = depts.find((d) => d.key === 'finance');
     const gen = depts.find((d) => d.key === 'general');
+    const biz = depts.find((d) => d.key === 'business');
     const finOv = fin && fin.overview;
     const genOv = gen && gen.overview;
+    const bizOv = biz && biz.overview;
     const items = [];
+    if (bizOv && (bizOv.total || 0) > 0) {
+      const list = (bizOv.items || []).slice(0, 4);
+      list.forEach((x) => {
+        const days = Number(x.days_left || 0);
+        const tail = days <= 0 ? '今天开标' : `剩 ${days} 天`;
+        const isUrgent = x.level === 'urgent';
+        items.push({
+          cls: isUrgent ? 'red' : 'gold', ico: 'clock',
+          title: `开标${isUrgent ? '临期' : '临近'} · ${x.project_name || ''}`,
+          sub: `${x.date || ''}${x.time ? ' ' + x.time : ''} · ${tail}${x.region ? ' · ' + x.region : ''} · 点击查看招投标一览表`,
+          href: '#/bidding',
+        });
+      });
+      const moreBiz = Math.max(0, Number(bizOv.total || 0) - list.length);
+      if (moreBiz > 0) {
+        items.push({
+          cls: 'gold', ico: 'clock',
+          title: `还有 ${moreBiz} 项 10 天内开标`,
+          sub: '业务部 · 招投标一览表 · 点击查看全部',
+          href: '#/bidding',
+        });
+      }
+    }
     if (finOv && (finOv.deposit_pending_count || 0) > 0) {
       items.push({
         cls: 'gold', ico: 'shield',
@@ -314,7 +370,7 @@
       let body = '';
       if (d.key === 'finance') body = financeBlock(d, data);
       else if (d.key === 'general') body = generalBlock(d);
-      else if (d.key === 'business') body = businessBlock();
+      else if (d.key === 'business') body = businessBlock(d);
       else if (d.key === 'purchase') body = purchaseBlock(d, data);
       return (
         `<div class="dept-card">` +

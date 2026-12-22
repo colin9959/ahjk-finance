@@ -252,13 +252,15 @@ CREATE TABLE IF NOT EXISTS supplier_flow_links (
 CREATE INDEX IF NOT EXISTS idx_supplier_link_norm ON supplier_flow_links(company_id, supplier_norm);
 
 -- 供应商库“查流水”中手动删除的名称自动匹配：该流水不再自动匹配到该供应商，只能手动查询流水关联
+-- v1.4.3：增加 flow_fp（流水指纹）；flow_id 不再级联删除，流水被删除后重导入（新 id）仍按指纹继续忽略
 CREATE TABLE IF NOT EXISTS supplier_flow_ignores (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     supplier_norm TEXT NOT NULL,
     supplier_name TEXT NOT NULL DEFAULT '',
-    flow_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    flow_id INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
+    flow_fp TEXT NOT NULL DEFAULT '',
     UNIQUE(company_id, supplier_norm, flow_id)
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_ignore_flow ON supplier_flow_ignores(company_id, flow_id);
@@ -543,12 +545,14 @@ CREATE INDEX IF NOT EXISTS idx_proj_rc_company_code ON project_receipts(company_
 CREATE INDEX IF NOT EXISTS idx_proj_rc_flow ON project_receipts(flow_id);
 
 -- 项目回款：被手动取消的自动关联流水（整笔退出自动匹配，可手动关联到项目恢复）
+-- v1.4.3：增加 flow_fp（流水指纹）；flow_id 不再级联删除，流水被删除后重导入（新 id）仍按指纹继续忽略
 CREATE TABLE IF NOT EXISTS project_flow_ignores (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-    flow_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    flow_id INTEGER NOT NULL DEFAULT 0,
     project_code TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
+    flow_fp TEXT NOT NULL DEFAULT '',
     UNIQUE(company_id, flow_id)
 );
 CREATE INDEX IF NOT EXISTS idx_proj_ignore_flow ON project_flow_ignores(company_id, flow_id);
@@ -959,6 +963,91 @@ def migrate_collection_v142(conn: sqlite3.Connection):
     )
 
 
+def flow_fingerprint(tx) -> str:
+    """流水指纹：日期|交易方|收入|支出|公司。用于“已取消自动关联”的流水在重导入（id 变化）后仍能识别。"""
+    def g(k):
+        try:
+            return tx[k]
+        except Exception:
+            return ""
+    cp = " ".join(str(g("counterparty") or "").split())
+    try:
+        inc = round(float(g("income") or 0), 2)
+    except (TypeError, ValueError):
+        inc = 0.0
+    try:
+        exp = round(float(g("expense") or 0), 2)
+    except (TypeError, ValueError):
+        exp = 0.0
+    return f"{str(g('date') or '').strip()}|{cp}|{inc:.2f}|{exp:.2f}|{g('company_id') if g('company_id') is not None else ''}"
+
+
+_IGNORE_TABLE_DDL_V143 = {
+    "supplier_flow_ignores": (
+        """CREATE TABLE supplier_flow_ignores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            supplier_norm TEXT NOT NULL,
+            supplier_name TEXT NOT NULL DEFAULT '',
+            flow_id INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            flow_fp TEXT NOT NULL DEFAULT '',
+            UNIQUE(company_id, supplier_norm, flow_id)
+        )""",
+        ["id", "company_id", "supplier_norm", "supplier_name", "flow_id", "created_at"],
+        "idx_supplier_ignore_flow",
+        "CREATE INDEX IF NOT EXISTS idx_supplier_ignore_flow ON supplier_flow_ignores(company_id, flow_id)",
+    ),
+    "project_flow_ignores": (
+        """CREATE TABLE project_flow_ignores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            flow_id INTEGER NOT NULL DEFAULT 0,
+            project_code TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            flow_fp TEXT NOT NULL DEFAULT '',
+            UNIQUE(company_id, flow_id)
+        )""",
+        ["id", "company_id", "flow_id", "project_code", "created_at"],
+        "idx_proj_ignore_flow",
+        "CREATE INDEX IF NOT EXISTS idx_proj_ignore_flow ON project_flow_ignores(company_id, flow_id)",
+    ),
+}
+
+
+def migrate_flow_ignore_fp_v143(conn: sqlite3.Connection):
+    """v1.4.3：自动关联取消表（供应商对账 / 项目回款）增加 flow_fp 流水指纹列，并去掉 flow_id 对流水的级联删除。
+
+    - 旧库补 flow_fp 列并按现有流水回填指纹；
+    - 旧库表若带 flow_id → transactions 的 ON DELETE CASCADE 外键，重建表去掉该外键：
+      这样流水被删除、重新导入（生成新 id）后，取消自动关联的记录不会随旧流水一起被级联删掉，
+      新流水再由指纹匹配继续忽略（不会再次被自动关联）。
+    """
+    for t, (ddl, cols, idx_name, idx_sql) in _IGNORE_TABLE_DDL_V143.items():
+        info = conn.execute(f"PRAGMA table_info({t})").fetchall()
+        if not info:
+            continue
+        names = {r["name"] for r in info}
+        if "flow_fp" not in names:
+            conn.execute(f"ALTER TABLE {t} ADD COLUMN flow_fp TEXT NOT NULL DEFAULT ''")
+            names.add("flow_fp")
+        fks = conn.execute(f"PRAGMA foreign_key_list({t})").fetchall()
+        if any((fk["table"] or "") == "transactions" for fk in fks):
+            copy_cols = ", ".join(cols + ["flow_fp"])
+            # 原索引会跟随旧表改名，先删除，重建新表后再建，避免 IF NOT EXISTS 命中间接残留名
+            conn.execute(f"DROP INDEX IF EXISTS {idx_name}")
+            conn.execute(f"ALTER TABLE {t} RENAME TO {t}_old_v143")
+            conn.execute(ddl)
+            conn.execute(f"INSERT INTO {t}({copy_cols}) SELECT {copy_cols} FROM {t}_old_v143")
+            conn.execute(f"DROP TABLE {t}_old_v143")
+            conn.execute(idx_sql)
+        rows = conn.execute(f"SELECT id, flow_id FROM {t} WHERE COALESCE(flow_fp,'')=''").fetchall()
+        for r in rows:
+            tx = conn.execute("SELECT * FROM transactions WHERE id=?", (r["flow_id"],)).fetchone()
+            if tx:
+                conn.execute(f"UPDATE {t} SET flow_fp=? WHERE id=?", (flow_fingerprint(tx), r["id"]))
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
@@ -970,6 +1059,7 @@ def init_schema(conn: sqlite3.Connection):
     migrate_purchase_receipt_v138(conn)
     migrate_totp_v139(conn)
     migrate_collection_v142(conn)
+    migrate_flow_ignore_fp_v143(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

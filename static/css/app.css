@@ -1496,3 +1496,29 @@ body.mobile .drawer-collection .recon-head { grid-template-columns: 1fr 1fr; }
 body.mobile .tbl.tbl-loans { font-size: 11px; }
 body.mobile .tbl.tbl-loans thead th { padding: 6px 4px; font-size: 10.5px; }
 body.mobile .tbl.tbl-loans tbody td { padding: 6px 4px; font-size: 11px; }
+
+/* --------------------------------- v1.4.3 --------------------------------- */
+/* 首页业务部：开标时间临期提醒条目可点击跳转 */
+a.dept-alert-item { color: inherit; text-decoration: none; transition: border-color .15s ease, background .15s ease; }
+a.dept-alert-item:hover { border-color: #e7c4b8; background: #fdf3ef; }
+a.dept-alert-item .dept-alert-name { line-height: 1.45; }
+a.dept-alert-item .dept-alert-date { flex: none; }
+
+/* 导入招标公告：输入方式切换 + 可编辑预览表 */
+.ann-tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.ann-tab {
+  height: 32px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line);
+  background: #fff; color: var(--ink-2); font-size: 13px; cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
+}
+.ann-tab:hover { border-color: #b9dcd4; color: var(--brand-2); }
+.ann-tab.active { border-color: #b9dcd4; background: var(--brand-soft); color: var(--brand-2); font-weight: 600; }
+.input.ann-textarea {
+  width: 100%; height: 190px; min-height: 150px; padding: 9px 10px; font-size: 13px;
+  line-height: 1.65; resize: vertical; font-family: inherit;
+}
+.preview-box.ann-box { max-height: 360px; }
+.preview-box.ann-box td { vertical-align: middle; padding-top: 5px; padding-bottom: 5px; }
+.preview-box .input.prev-bid { height: 28px; font-size: 12px; border-radius: 7px; padding: 0 6px; width: 100%; min-width: 0; }
+.preview-box .input.prev-bid.num { text-align: right; }
+body.mobile .ann-box td.wrap { min-width: 190px; }

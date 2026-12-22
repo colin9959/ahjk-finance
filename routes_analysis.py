@@ -25,6 +25,7 @@ from db import (
     INCOME_CATEGORY,
     NEUTRAL_CATEGORY,
     db_session,
+    flow_fingerprint,
     now_str,
 )
 from parsers import (
@@ -93,6 +94,36 @@ def _supplier_ignore_map(conn, cid):
     return out
 
 
+def _ignored_by_fp(flow, fp_map):
+    """流水指纹命中的“已取消自动关联”：覆盖流水被删除后重新导入（id 变化）的情况。
+    fp_map：{flow_fingerprint: 取消时间}；仅当流水创建时间晚于取消时间（即取消后重新导入的记录）才生效，
+    避免影响取消之前就已存在的同内容重复流水。"""
+    if not fp_map:
+        return False
+    try:
+        when = fp_map.get(flow_fingerprint(flow))
+    except Exception:
+        return False
+    if not when:
+        return False
+    try:
+        created = flow["created_at"] or ""
+    except Exception:
+        created = ""
+    return bool(created) and created > when
+
+
+def _supplier_ignore_fp_map(conn, cid):
+    """已取消自动关联的流水指纹：{supplier_norm: {flow_fp: created_at}}（v1.4.3）。"""
+    out = {}
+    for r in conn.execute(
+        "SELECT supplier_norm, flow_fp, created_at FROM supplier_flow_ignores "
+        "WHERE company_id=? AND COALESCE(flow_fp,'')<>''", (cid,)
+    ).fetchall():
+        out.setdefault(r["supplier_norm"] or "", {})[r["flow_fp"]] = r["created_at"] or ""
+    return out
+
+
 def _supplier_inv_key(key, inv_groups):
     """若流水交易方名称与发票销售方名称仅存在截断 / 包含差异，归入对应发票单位。"""
     if key in inv_groups:
@@ -154,6 +185,7 @@ def _party_data(conn, cid, date_from, date_to, q="", sort="", order=""):
     ).fetchall()
     links = _supplier_link_map(conn, cid)
     ignores = _supplier_ignore_map(conn, cid)
+    ignores_fp = _supplier_ignore_fp_map(conn, cid)
     flow_groups = {}
     no_inv_groups = {}
     for t in txs:
@@ -169,7 +201,7 @@ def _party_data(conn, cid, date_from, date_to, q="", sort="", order=""):
                 continue
             key = _supplier_inv_key(_name_key(nm), inv_groups)
             # 已手动删除自动匹配的流水：不再按名称归入该供应商（含无发票交易方）
-            if int(t["id"]) in ignores.get(key, ()):
+            if int(t["id"]) in ignores.get(key, ()) or _ignored_by_fp(t, ignores_fp.get(key)):
                 continue
         if not key:
             continue
@@ -254,6 +286,7 @@ def _supplier_flows(conn, cid, name, date_from="", date_to=""):
     sql += " ORDER BY t.date DESC, t.id DESC"
     links = _supplier_link_map(conn, cid)
     ignored = _supplier_ignore_map(conn, cid).get(target, set())
+    ignored_fp = _supplier_ignore_fp_map(conn, cid).get(target, {})
     rows = []
     excluded = 0
     for r in conn.execute(sql, args).fetchall():
@@ -268,7 +301,7 @@ def _supplier_flows(conn, cid, name, date_from="", date_to=""):
             if (d.get("type") or "").strip() in SUPPLIER_EXCLUDED_FLOW_TYPES:
                 excluded += 1
                 continue
-            if int(d["id"]) in ignored:
+            if int(d["id"]) in ignored or _ignored_by_fp(d, ignored_fp):
                 continue
         d["linked"] = bool(link)
         rows.append(d)
@@ -463,10 +496,18 @@ def api_party_flows_auto_ignore():
             "SELECT 1 FROM supplier_flow_links WHERE company_id=? AND flow_id=?", (cid, flow_id)
         ).fetchone():
             raise ValueError("该流水已手动关联到供应商，请使用“取消关联”")
-        conn.execute(
-            "INSERT OR IGNORE INTO supplier_flow_ignores(company_id, supplier_norm, supplier_name, flow_id, created_at) VALUES (?,?,?,?,?)",
-            (cid, target, name[:200], flow_id, now_str()),
+        fp = flow_fingerprint(flow)
+        ts = now_str()
+        cur = conn.execute(
+            "UPDATE supplier_flow_ignores SET supplier_name=?, created_at=?, flow_fp=? "
+            "WHERE company_id=? AND supplier_norm=? AND flow_id=?",
+            (name[:200], ts, fp, cid, target, flow_id),
         )
+        if not cur.rowcount:
+            conn.execute(
+                "INSERT INTO supplier_flow_ignores(company_id, supplier_norm, supplier_name, flow_id, created_at, flow_fp) VALUES (?,?,?,?,?,?)",
+                (cid, target, name[:200], flow_id, ts, fp),
+            )
     return jsonify(ok=True, flow_id=flow_id, name=name)
 
 
@@ -681,12 +722,23 @@ def _collection_ignore_set(conn, cid=None):
     }
 
 
-def _auto_project_map(invs, flows, linked_flow_ids=None, ignores=None):
+def _collection_ignore_fp_map(conn):
+    """已取消自动关联的流水指纹：{flow_fp: created_at}（v1.4.3，覆盖流水重导入后 id 变化的情况）。"""
+    return {
+        r["flow_fp"]: (r["created_at"] or "")
+        for r in conn.execute(
+            "SELECT flow_fp, created_at FROM project_flow_ignores WHERE COALESCE(flow_fp,'')<>''"
+        ).fetchall()
+    }
+
+
+def _auto_project_map(invs, flows, linked_flow_ids=None, ignores=None, ignore_fps=None):
     """自动匹配：收入流水交易方名称与项目销售发票购买方名称一致 → 自动归入该项目。
 
     - 同一笔流水若与多个项目的购买方匹配，归入开票最早的那张发票所属项目（整笔归入，不拆分、不按发票金额封顶）；
     - linked_flow_ids：已被手动关联到项目的流水（全库），不再参与自动匹配；
-    - ignores：已取消自动关联的流水，不再参与自动匹配。
+    - ignores：已取消自动关联的流水，不再参与自动匹配；
+    - ignore_fps：已取消自动关联的流水指纹（流水被删除后重新导入、id 变化时仍不再自动匹配）。
     返回 {flow_id: project_key}（project_key 为项目编码，未填编码为空字符串）。
     """
     linked_flow_ids = {int(x) for x in (linked_flow_ids or ())}
@@ -699,7 +751,7 @@ def _auto_project_map(invs, flows, linked_flow_ids=None, ignores=None):
     auto = {}
     for f in flows:
         fid = int(f["id"])
-        if fid in linked_flow_ids or fid in ignores:
+        if fid in linked_flow_ids or fid in ignores or _ignored_by_fp(f, ignore_fps):
             continue
         if _r2(f.get("income")) <= 0.004:
             continue
@@ -763,6 +815,7 @@ def _project_effective(conn, cid, invs, flows):
     all_rows = _project_receipt_rows(conn, None)
     linked_flow_ids = {int(r["flow_id"]) for r in all_rows if r.get("flow_id")}
     ignores = _collection_ignore_set(conn)
+    ignore_fps = _collection_ignore_fp_map(conn)
     eff = {}
 
     def push(pcode, item):
@@ -822,7 +875,7 @@ def _project_effective(conn, cid, invs, flows):
                 "flow_date": "",
                 "created_at": r.get("created_at"),
             })
-    auto = _auto_project_map(invs, flows, linked_flow_ids, ignores)
+    auto = _auto_project_map(invs, flows, linked_flow_ids, ignores, ignore_fps)
     for f in flows:
         fid = int(f["id"])
         if fid not in auto:
@@ -1097,7 +1150,8 @@ def api_collection_flows_search():
                     "project_code": _proj_key(r.get("project_code")),
                 }
         ignores = _collection_ignore_set(conn)
-        auto = _auto_project_map(invs, all_flows, set(manual_link.keys()), ignores)
+        ignore_fps = _collection_ignore_fp_map(conn)
+        auto = _auto_project_map(invs, all_flows, set(manual_link.keys()), ignores, ignore_fps)
         name_cache = {}
 
         def plabel(pcode):
@@ -1122,7 +1176,7 @@ def api_collection_flows_search():
             d["auto_project"] = ap if ap is not None else ""
             d["auto_this"] = bool(ap is not None and ap == target)
             d["auto_label"] = ((ap or "未分配项目") + " · " + plabel(ap)) if ap is not None and not d["auto_this"] else ""
-            d["ignored"] = bool(fid in ignores)
+            d["ignored"] = bool(fid in ignores or _ignored_by_fp(d, ignore_fps))
             rows.append(d)
     return jsonify(ok=True, flows=rows, count=len(rows))
 
@@ -1296,14 +1350,15 @@ def api_collection_auto_ignore():
         ).fetchone():
             raise ValueError("该流水已手动关联到项目，请使用“取消关联”")
         ts = now_str()
+        fp = flow_fingerprint(flow)
         cur = conn.execute(
-            "UPDATE project_flow_ignores SET project_code=?, created_at=? WHERE flow_id=?",
-            (code, ts, flow_id),
+            "UPDATE project_flow_ignores SET project_code=?, created_at=?, flow_fp=? WHERE flow_id=?",
+            (code, ts, fp, flow_id),
         )
         if not cur.rowcount:
             conn.execute(
-                "INSERT INTO project_flow_ignores(company_id, flow_id, project_code, created_at) VALUES (?,?,?,?)",
-                (int(flow["company_id"]), flow_id, code, ts),
+                "INSERT INTO project_flow_ignores(company_id, flow_id, project_code, created_at, flow_fp) VALUES (?,?,?,?,?)",
+                (int(flow["company_id"]), flow_id, code, ts, fp),
             )
     return jsonify(ok=True, flow_id=flow_id, project_code=code)
 
@@ -1318,9 +1373,17 @@ def api_collection_auto_restore():
         raise ValueError("缺少参数")
     with db_session() as conn:
         get_company_or_404(conn, cid)
-        cur = conn.execute(
-            "DELETE FROM project_flow_ignores WHERE flow_id=?", (flow_id,)
-        )
+        flow = conn.execute("SELECT * FROM transactions WHERE id=?", (flow_id,)).fetchone()
+        if flow:
+            # 同时按指纹清除：覆盖该流水被删除后重新导入（新 id）时留下的指纹忽略记录（v1.4.3）
+            cur = conn.execute(
+                "DELETE FROM project_flow_ignores WHERE flow_id=? OR (COALESCE(flow_fp,'')<>'' AND flow_fp=?)",
+                (flow_id, flow_fingerprint(flow)),
+            )
+        else:
+            cur = conn.execute(
+                "DELETE FROM project_flow_ignores WHERE flow_id=?", (flow_id,)
+            )
         restored = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
     return jsonify(ok=True, restored=restored)
 

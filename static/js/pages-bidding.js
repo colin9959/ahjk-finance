@@ -64,11 +64,12 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">业务部</span>招投标一览表</div>` +
-      `<div class="page-desc">按《招投标一览表》原版格式登记投标项目：日期、时间、项目名称、区域、业主单位、控制价、中标价、是否参与、投标单位、中标单位及拟投标费用（报名费 / 保函费 / 标书费 / 资质费）。支持按区域、业主单位、投标单位、中标单位筛选，支持导入原格式表格与按原表版式导出 Excel。</div></div>` +
+      `<div class="page-desc">按《招投标一览表》原版格式登记投标项目：日期、时间、项目名称、区域、业主单位、控制价、中标价、是否参与、投标单位、中标单位及拟投标费用（报名费 / 保函费 / 标书费 / 资质费）。支持按区域、业主单位、投标单位、中标单位筛选，支持导入原格式表格、导入招标公告（上传 PDF / 粘贴正文 / 网址抓取，自动识别开标时间、控制价等）与按原表版式导出 Excel。是否参与选择“是”的项目，开标前 3 天内临期、4–10 天临近会在首页概览提醒。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +
       (canAdd ? `<button class="btn" type="button" data-act="import">${ico('upload')}导入表格</button>` : '') +
+      (canAdd ? `<button class="btn" type="button" data-act="import-ann">${ico('upload')}导入公告</button>` : '') +
       (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增投标记录</button>` : '') +
       `</div></div>`;
 
@@ -95,8 +96,8 @@
       const hasFilter = FILTER_KEYS.some((k) => f[k]) || !!f.q;
       tableHtml = emptyHtml(
         hasFilter ? '没有符合条件的招投标记录' : '还没有招投标记录',
-        hasFilter ? '可以更换筛选条件或重置后再试。' : '点击右上角“导入表格”导入《招投标一览表》工作簿中的「投标信息汇总表」，或手动新增投标记录。',
-        hasFilter ? '' : (canAdd ? `<button class="btn primary" type="button" data-act="import">${ico('upload')}导入表格</button>` : ''), 'file'
+        hasFilter ? '可以更换筛选条件或重置后再试。' : '点击右上角“导入公告”上传 PDF / 粘贴正文 / 填网址自动识别招标公告，或“导入表格”导入《招投标一览表》工作簿中的「投标信息汇总表」，也可手动新增投标记录。',
+        hasFilter ? '' : (canAdd ? `<button class="btn primary" type="button" data-act="import-ann">${ico('upload')}导入公告</button><button class="btn" type="button" data-act="import">${ico('upload')}导入表格</button>` : ''), 'file'
       );
     } else {
       tableHtml =
@@ -104,7 +105,7 @@
         `<colgroup>` +
         `<col style="width:28px"><col style="width:74px"><col style="width:46px"><col>` +
         `<col style="width:44px"><col style="width:74px"><col style="width:80px"><col style="width:80px"><col style="width:52px"><col style="width:74px"><col style="width:66px">` +
-        `<col style="width:44px"><col style="width:44px"><col style="width:44px"><col style="width:44px"><col style="width:56px"><col style="width:58px">` +
+        `<col style="width:44px"><col style="width:44px"><col style="width:44px"><col style="width:44px"><col style="width:112px"><col style="width:58px">` +
         `</colgroup>` +
         `<thead><tr>` +
         `<th class="w-idx">序号</th><th>日期</th><th>时间</th><th>项目名称</th><th>区域</th><th>业主单位</th>` +
@@ -161,6 +162,7 @@
       App.download('/api/export/bids' + qs(apiParams())).catch((e) => toast(e.message || '导出失败', 'err'));
     });
     container.querySelectorAll('[data-act="import"]').forEach((b) => b.addEventListener('click', () => openImport(container)));
+    container.querySelectorAll('[data-act="import-ann"]').forEach((b) => b.addEventListener('click', () => openAnnouncementImport(container)));
     container.querySelectorAll('[data-act="new"]').forEach((b) => b.addEventListener('click', () => openBidForm(container, null)));
     container.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
       const rec = rows.find((x) => x.id === Number(b.dataset.edit));
@@ -368,6 +370,196 @@
         }
       });
     }
+  }
+
+  // ============================================================ 导入招标公告（v1.4.3）
+  function annEditableTableHtml(rows) {
+    const numVal = (v) => (v === null || v === undefined ? '' : esc(v));
+    return (
+      `<div class="preview-box ann-box"><table class="tbl tbl-ann-preview"><thead><tr>` +
+      `<th style="width:34px">#</th><th style="min-width:210px">项目名称（可修改）</th><th style="width:122px">开标日期</th><th style="width:80px">时间</th>` +
+      `<th style="width:96px">区域</th><th style="min-width:150px">业主单位</th><th style="width:108px">控制价（元）</th><th style="width:92px">标书费（元）</th><th style="width:48px">操作</th>` +
+      `</tr></thead><tbody>` +
+      rows.map((r, idx) =>
+        `<tr>` +
+        `<td class="num dim">${idx + 1}</td>` +
+        `<td class="wrap"><input class="input prev-bid" data-ann-field="project_name" data-idx="${idx}" maxlength="300" value="${esc(r.project_name || '')}" placeholder="项目名称（必填）" title="项目名称"></td>` +
+        `<td><input class="input prev-bid" type="date" data-ann-field="date" data-idx="${idx}" value="${esc(r.date || '')}" title="开标日期"></td>` +
+        `<td><input class="input prev-bid" type="time" data-ann-field="time" data-idx="${idx}" value="${esc(r.time || '')}" title="开标时间"></td>` +
+        `<td><input class="input prev-bid" data-ann-field="region" data-idx="${idx}" maxlength="60" value="${esc(r.region || '')}" placeholder="区域"></td>` +
+        `<td><input class="input prev-bid" data-ann-field="owner_unit" data-idx="${idx}" maxlength="200" value="${esc(r.owner_unit || '')}" placeholder="业主单位"></td>` +
+        `<td><input class="input prev-bid num" type="number" step="0.01" min="0" data-ann-field="control_price" data-idx="${idx}" value="${numVal(r.control_price)}" title="控制价（元）"></td>` +
+        `<td><input class="input prev-bid num" type="number" step="0.01" min="0" data-ann-field="bid_doc_fee" data-idx="${idx}" value="${numVal(r.bid_doc_fee)}" title="标书费（元）"></td>` +
+        `<td class="ops"><button class="btn link danger" type="button" data-ann-del="${idx}">删除</button></td>` +
+        `</tr>`
+      ).join('') +
+      `</tbody></table></div>`
+    );
+  }
+
+  function openAnnouncementImport(container) {
+    let rows = [];
+    let meta = null;
+    let tab = 'file';
+    const m = openModal({
+      title: '导入招标公告',
+      size: 'xl',
+      html:
+        `<div data-ann-input>` +
+        `<div class="ann-tabs">` +
+        `<button class="ann-tab active" type="button" data-ann-tab="file">上传文件</button>` +
+        `<button class="ann-tab" type="button" data-ann-tab="text">粘贴正文</button>` +
+        `<button class="ann-tab" type="button" data-ann-tab="url">网址抓取</button>` +
+        `</div>` +
+        `<div data-ann-panel></div>` +
+        `</div>` +
+        `<div data-ann-step style="margin-top:12px"></div>`,
+      foot: `<button class="btn" type="button" data-close>取消</button>`,
+    });
+    const inputEl = m.el.querySelector('[data-ann-input]');
+    const panel = m.el.querySelector('[data-ann-panel]');
+    const step = m.el.querySelector('[data-ann-step]');
+    const resetFoot = () => m.setFoot(`<button class="btn" type="button" data-close>取消</button>`);
+
+    async function run(fn) {
+      step.innerHTML = loadingHtml('正在识别公告…');
+      inputEl.classList.add('hide');
+      resetFoot();
+      try {
+        const res = await fn();
+        meta = res || {};
+        rows = (res.rows || []).map((r) => Object.assign({}, r));
+        renderPreview();
+      } catch (e) {
+        inputEl.classList.remove('hide');
+        step.innerHTML = noticeHtml('danger', '识别失败：' + esc(e.message || '请稍后重试'));
+        resetFoot();
+      }
+    }
+
+    function backToInput() {
+      rows = [];
+      meta = null;
+      step.innerHTML = '';
+      inputEl.classList.remove('hide');
+      resetFoot();
+      setTab(tab);
+    }
+
+    function setTab(t) {
+      tab = t;
+      step.innerHTML = '';
+      m.el.querySelectorAll('[data-ann-tab]').forEach((b) => b.classList.toggle('active', b.dataset.annTab === t));
+      if (t === 'file') {
+        panel.innerHTML = dropZoneHtml(
+          '点击选择招标公告文件，或拖到此处',
+          '支持 PDF / Word(.docx) / HTML / TXT（单个文件）；系统按规则自动识别项目名称、开标日期时间、区域、业主单位、控制价 / 预算金额、标书费，多标段公告自动拆成多行，识别后可在预览表中直接修改',
+          false, '.pdf,.docx,.html,.htm,.txt');
+        const zone = panel.querySelector('[data-dropzone]');
+        const inp = zone.querySelector('input[type=file]');
+        bindDropZone(zone, inp, async (files) => {
+          const file = files[0];
+          if (!file) return;
+          await run(async () => {
+            const fd = new FormData();
+            fd.append('file', file);
+            return api('/api/bids/import/announcement/preview', { method: 'POST', form: fd });
+          });
+        });
+      } else if (t === 'text') {
+        panel.innerHTML =
+          `<div class="field"><label class="req">粘贴公告正文</label>` +
+          `<textarea class="input ann-textarea" data-ann-text placeholder="用浏览器打开公告页面，全选复制公告正文后粘贴到此处（尽量包含标题及“项目名称 / 开标时间 / 最高限价 / 预算金额”等内容）"></textarea></div>` +
+          `<div class="row" style="margin-top:10px;align-items:center;gap:10px">` +
+          `<button class="btn primary" type="button" data-ann-go-text>${ico('search')}识别公告</button>` +
+          `<span class="small muted">纯规则识别，不联网、不调用 AI；更正公告、中标 / 成交结果公告暂不支持导入</span></div>`;
+        panel.querySelector('[data-ann-go-text]').addEventListener('click', async () => {
+          const text = (panel.querySelector('[data-ann-text]').value || '').trim();
+          if (!text) { toast('请先粘贴公告正文', 'err'); return; }
+          await run(() => api('/api/bids/import/announcement/preview', { method: 'POST', body: { text } }));
+        });
+      } else {
+        panel.innerHTML =
+          `<div class="field"><label class="req">公告网址</label>` +
+          `<input class="input" data-ann-url placeholder="https://…（公共资源交易平台 / 政府采购网等公告详情页网址）" autocomplete="off"></div>` +
+          `<div class="small muted" style="margin:6px 0 10px">由本系统直接抓取公网网页正文识别；如目标网站有反爬验证（打不开或提示 521 / 反爬等），请用浏览器打开后复制正文，改用「粘贴正文」。</div>` +
+          `<div class="row"><button class="btn primary" type="button" data-ann-go-url>${ico('search')}抓取并识别</button></div>`;
+        const urlInput = panel.querySelector('[data-ann-url]');
+        const go = async () => {
+          const url = (urlInput.value || '').trim();
+          if (!url) { toast('请先填写公告网址', 'err'); return; }
+          await run(() => api('/api/bids/import/announcement/preview', { method: 'POST', body: { url } }));
+        };
+        panel.querySelector('[data-ann-go-url]').addEventListener('click', go);
+        urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      }
+    }
+
+    function renderPreview() {
+      if (!rows.length) { backToInput(); return; }
+      const warns = (meta && meta.warnings) || [];
+      let html =
+        `<div class="row between mb-8"><div class="small muted">来源：<b>${esc((meta && meta.source) || '—')}</b>` +
+        `${meta && meta.announcement_type ? ` · 识别为「${esc(meta.announcement_type)}」` : ''}</div>` +
+        `<button class="btn xs" type="button" data-ann-repick>${ico('refresh')}重新识别</button></div>`;
+      if (warns.length) html += noticeHtml('warn', esc(warns.join('；')));
+      html += noticeHtml('info', `已识别 ${rows.length} 条，可在下表直接修改项目名称、开标日期 / 时间、区域、业主单位、控制价与标书费；投标单位、中标单位、中标价及备注留空，可导入后在列表中补充。`);
+      html += annEditableTableHtml(rows);
+      step.innerHTML = html;
+      inputEl.classList.add('hide');
+      step.querySelector('[data-ann-repick]').addEventListener('click', backToInput);
+      step.querySelectorAll('[data-ann-field]').forEach((inp) => {
+        const idx = Number(inp.dataset.idx);
+        const field = inp.dataset.annField;
+        const sync = () => { if (rows[idx]) rows[idx][field] = inp.value; };
+        inp.addEventListener('input', sync);
+        inp.addEventListener('change', sync);
+      });
+      step.querySelectorAll('[data-ann-del]').forEach((b) => b.addEventListener('click', () => {
+        const idx = Number(b.dataset.annDel);
+        rows.splice(idx, 1);
+        if (!rows.length) backToInput();
+        else renderPreview();
+      }));
+      m.setFoot(
+        `<button class="btn" type="button" data-close>取消</button>` +
+        `<button class="btn primary" type="button" data-ann-commit>${ico('check')}确认导入 ${rows.length} 条</button>`
+      );
+      const commitBtn = m.foot.querySelector('[data-ann-commit]');
+      commitBtn.addEventListener('click', async () => {
+        if (commitBtn.disabled) return;
+        const badIdx = rows.findIndex((r) => !String(r.project_name || '').trim());
+        if (badIdx >= 0) { toast(`第 ${badIdx + 1} 行项目名称不能为空，请填写或删除该行`, 'err'); return; }
+        commitBtn.disabled = true;
+        const prev = commitBtn.innerHTML;
+        commitBtn.innerHTML = '<span class="spinner sm"></span>正在导入…';
+        try {
+          const payloadRows = rows.map((r) => ({
+            date: r.date || '', time: r.time || '', project_name: String(r.project_name || '').trim(),
+            region: r.region || '', owner_unit: r.owner_unit || '',
+            control_price: r.control_price === '' || r.control_price === null || r.control_price === undefined ? null : r.control_price,
+            bid_price: null, participated: '', bidder_unit: '', winner_unit: '', remark: '',
+            signup_fee: null, guarantee_fee: null,
+            bid_doc_fee: r.bid_doc_fee === '' || r.bid_doc_fee === null || r.bid_doc_fee === undefined ? null : r.bid_doc_fee,
+            qualification_fee: null,
+          }));
+          const r = await api('/api/bids/import/commit', {
+            method: 'POST',
+            body: { company_id: App.state.companyId, rows: payloadRows },
+          });
+          toast(`导入完成：新增 ${r.inserted} 条${r.skipped ? `，跳过重复 ${r.skipped} 条` : ''}${r.invalid ? `，无效 ${r.invalid} 条` : ''}`, 'ok');
+          m.close();
+          await load(container, false);
+        } catch (e) {
+          commitBtn.disabled = false;
+          commitBtn.innerHTML = prev;
+          toast(e.message || '导入失败', 'err');
+        }
+      });
+    }
+
+    m.el.querySelectorAll('[data-ann-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.annTab)));
+    setTab('file');
   }
 
   App.Pages.bidding = { render, reset };
