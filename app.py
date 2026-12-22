@@ -57,22 +57,26 @@ from routes_approval import bp as approval_bp  # noqa: E402
 from routes_attachments import bp as attachments_bp  # noqa: E402
 from routes_auth import bp as auth_bp  # noqa: E402
 from routes_backup import bp as backup_bp  # noqa: E402
+from routes_bidding import bp as bidding_bp  # noqa: E402
 from routes_business import bp as business_bp  # noqa: E402
 from routes_general import bp as general_bp  # noqa: E402
 from routes_invoice import bp as invoice_bp  # noqa: E402
 from routes_ledger import bp as ledger_bp  # noqa: E402
+from routes_records import bp as records_bp  # noqa: E402
 
 app.register_blueprint(auth_bp)
 app.register_blueprint(ledger_bp)
 app.register_blueprint(invoice_bp)
 app.register_blueprint(analysis_bp)
 app.register_blueprint(business_bp)
+app.register_blueprint(bidding_bp)
 app.register_blueprint(general_bp)
 app.register_blueprint(backup_bp)
 app.register_blueprint(attachments_bp)
 app.register_blueprint(approval_bp)
+app.register_blueprint(records_bp)
 
-APP_VERSION = "1.3.9"
+APP_VERSION = "1.4.0"
 
 
 @app.get("/")

@@ -1266,7 +1266,7 @@ def api_cert_export():
 DEPT_ORDER = [
     {"key": "finance", "name": "财务部", "desc": "项目编码 · 付款/开票/保证金申请 · 账务 · 统计与分析"},
     {"key": "purchase", "name": "工程部", "desc": "采购申请 · 收货单办理"},
-    {"key": "business", "name": "业务部", "desc": "合作项目结算"},
+    {"key": "business", "name": "业务部", "desc": "招投标一览表 · 合作项目结算"},
     {"key": "general", "name": "综合部", "desc": "仓管台账 · 证书统计"},
 ]
 

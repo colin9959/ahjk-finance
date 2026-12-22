@@ -516,7 +516,7 @@
         dr.setBody(emptyHtml('暂无导入记录', '通过“导入银行流水”或“导入已有流水表”导入后，会在这里留下批次记录，可整批删除。', '', 'clock'));
         return;
       }
-      const canDelBatch = App.canDelete('ledger');
+      const canDelBatch = App.isAdmin();
       dr.setBody(
         `<div class="mini-table"><div class="table-wrap"><table class="tbl">` +
         `<thead><tr><th>导入时间</th><th>来源</th><th>文件 / 账户</th><th class="num">条数</th><th class="right">操作</th></tr></thead><tbody>` +
@@ -532,7 +532,7 @@
         `</tbody></table></div></div>` +
         noticeHtml('info', canDelBatch
           ? '整批删除会移除该次导入写入的全部流水（已覆盖的旧记录归属也会随之清除），并自动重算账户余额；需要两次确认。'
-          : '当前账号没有删除权限，仅可查看导入批次记录。'));
+          : '仅管理员可整批删除导入记录，当前账号仅可查看。'));
       dr.body.querySelectorAll('[data-bdel]').forEach((btn) => btn.addEventListener('click', () => {
         const b = list.find((x) => x.id === Number(btn.dataset.bdel));
         doubleConfirmDelete({
@@ -555,21 +555,38 @@
   }
 
   // ============================================================ 导入银行流水
-  function previewTableHtml(rows, limit) {
+  function previewTableHtml(rows, limit, editable) {
     const list = rows.slice(0, limit || 80);
     return (
       `<div class="preview-box"><table class="tbl">` +
-      `<thead><tr><th>日期</th><th>交易方名称</th><th class="num">收入</th><th class="num">支出</th><th class="num">余额</th><th>明细</th><th>类型</th></tr></thead><tbody>` +
-      list.map((r) =>
+      `<thead><tr><th>日期</th><th>交易方名称</th><th class="num">收入</th><th class="num">支出</th><th class="num">余额</th><th>明细</th><th>${editable ? '类型（可修改）' : '类型'}</th></tr></thead><tbody>` +
+      list.map((r, idx) =>
         `<tr><td class="mono nowrap">${esc(r.date)}</td><td class="wrap small">${esc(r.counterparty)}</td>` +
         `<td class="num income">${r.income ? fmtNum(r.income) : '<span class="num-zero">—</span>'}</td>` +
         `<td class="num expense">${r.expense ? fmtNum(r.expense) : '<span class="num-zero">—</span>'}</td>` +
         `<td class="num">${r.balance == null || r.balance === '' ? '<span class="num-zero">—</span>' : fmtNum(r.balance)}</td>` +
         `<td class="wrap small muted"><div class="cell-2line" title="${esc(r.detail)}">${esc(r.detail) || '—'}</div></td>` +
-        `<td class="nowrap">${typeBadge(r.type)}</td></tr>`
+        (editable
+          ? `<td class="nowrap"><select class="select prev-type" data-row-type="${idx}" title="选择费用类型">${typeOptions(r.type || '', { activeOnly: false, emptyLabel: r.type ? null : '未分类' })}</select></td>`
+          : `<td class="nowrap">${typeBadge(r.type)}</td>`) + `</tr>`
       ).join('') +
       `</tbody></table></div>`
     );
+  }
+
+  // 预览表格中“类型”列下拉改动后，同步写回提交用的 rows 对象
+  function bindPreviewTypeSelect(host, rows) {
+    host.querySelectorAll('[data-row-type]').forEach((sel) => {
+      const idx = Number(sel.dataset.rowType);
+      const cur = (rows[idx] && rows[idx].type) || '';
+      // 原行类型不在当前费用类型列表时补一个选项，避免下拉显示与提交值不一致
+      if (cur && sel.value !== cur) {
+        const o = document.createElement('option');
+        o.value = cur; o.textContent = cur; o.selected = true;
+        sel.insertBefore(o, sel.firstChild);
+      }
+      sel.addEventListener('change', () => { if (rows[idx]) rows[idx].type = sel.value; });
+    });
   }
 
   function openImportBank(container) {
@@ -633,10 +650,11 @@
             `<div class="field" style="flex:0 0 auto"><label>重复流水</label><div class="small muted" style="padding:7px 0">按“日期 + 交易方 + 金额”自动查重，已导入的不会重复入账</div></div>` +
             `</div>`;
         }
-        bodyHtml += noticeHtml('info', `系统已按摘要 / 用途 / 附言自动推断费用类型并填入“明细”，导入后仍可逐笔编辑修改。预览仅显示前 80 条，共 ${p.total} 条。`);
-        bodyHtml += previewTableHtml(p.rows, 80);
+        bodyHtml += noticeHtml('info', `系统已按摘要 / 用途 / 附言自动推断费用类型，可在下表“类型”列直接下拉修改，确认导入时按所选类型入库。预览仅显示前 80 条，共 ${p.total} 条。`);
+        bodyHtml += previewTableHtml(p.rows, 80, true);
       }
       host.innerHTML = bodyHtml;
+      bindPreviewTypeSelect(host, p.rows);
       host.querySelector('[data-repick]').addEventListener('click', resetFn);
       const na = host.querySelector('[data-new-acc]');
       if (na) na.addEventListener('click', () => { modal.close(); openAccountModal(container, null); });
@@ -753,11 +771,12 @@
       if (!sh.count) {
         html += noticeHtml('warn', '该工作表没有可导入的流水记录。');
       } else {
-        html += noticeHtml('info', '导入时会校验“日期 + 交易方 + 收入 + 支出”完全相同的已有流水，并弹出提示让你选择覆盖或跳过。预览仅显示前 80 条。');
-        html += previewTableHtml(sh.rows, 80);
+        html += noticeHtml('info', '导入时会校验“日期 + 交易方 + 收入 + 支出”完全相同的已有流水，并弹出提示让你选择覆盖或跳过。费用类型可在下表“类型”列直接下拉修改。预览仅显示前 80 条。');
+        html += previewTableHtml(sh.rows, 80, true);
       }
       html += `<div data-conflict></div>`;
       step.innerHTML = html;
+      bindPreviewTypeSelect(step, sh.rows);
 
       step.querySelector('[data-repick]').addEventListener('click', resetPick);
       step.querySelectorAll('[data-sheet]').forEach((b) => b.addEventListener('click', () => { curSheetIdx = Number(b.dataset.sheet); renderSheet(); }));

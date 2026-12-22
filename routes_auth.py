@@ -41,6 +41,8 @@ PERMISSION_MODULES = [
     {"key": "summary", "name": "汇总查询统计", "dept": "finance"},
     # v1.3.9：采购申请归属工程部（dept 键沿用 purchase 以兼容既有权限与接口），排在财务部之后（12）
     {"key": "approval_purchase", "name": "采购申请", "dept": "purchase", "public": True},
+    # v1.4.0：业务部新增招投标一览表（13），合作项目结算顺延为 14
+    {"key": "bidding", "name": "招投标一览表", "dept": "business"},
     {"key": "biz_settlement", "name": "合作项目结算", "dept": "business"},
     {"key": "warehouse", "name": "仓管台账", "dept": "general"},
     {"key": "certificates", "name": "证书统计", "dept": "general"},
@@ -399,6 +401,7 @@ _CREATE_PATH_RE = [
         r"^/api/warehouse/(items|inbound|outbound)$",
         r"^/api/certificates/(company|person)$", r"^/api/certificates/person/batch-create$",
         r"^/api/collections/receipts/manual$",
+        r"^/api/bids$", r"^/api/bids/import/commit$",
     )
 ]
 
@@ -470,11 +473,16 @@ def _permission_for(path, method):
         return ("any", "")
     if path in ("/api/bootstrap", "/api/home/overview"):
         return ("any", "")
+    if path.startswith("/api/records"):
+        # 导入/新增记录：列表所有登录用户可看（路由内按模块校验权限）；删除记录仅管理员
+        return ("admin", "") if method == "DELETE" else ("any", "")
     if path.startswith("/api/backup"):
         return ("admin", "")
     if (path.startswith("/api/companies") or path.startswith("/api/accounts")
             or path.startswith("/api/fee-types")):
         return ("admin", "")
+    if path.startswith("/api/bids") or path.startswith("/api/export/bids"):
+        return ("perm", "bidding")
     if path.startswith("/api/biz") or path.startswith("/api/export/biz"):
         return ("perm", "biz_settlement")
     if path.startswith("/api/approval-workflows") or path.startswith("/api/approval-workflow"):
@@ -492,6 +500,9 @@ def _permission_for(path, method):
             # 项目编码库为共享基础数据：业务部结算、综合部仓管选择项目时可读取
             return ("any", "")
         return ("perm", "projects")
+    if path.startswith("/api/import/batches"):
+        # 流水表导入批次查看沿用流水表权限；删除导入批次仅管理员（与 v1.4.0 记录删除权限一致）
+        return ("admin", "") if method == "DELETE" else ("perm", "ledger")
     if path.startswith("/api/transactions") or path.startswith("/api/import") or path.startswith("/api/export/flows"):
         return ("perm", "ledger")
     if path.startswith("/api/reimburse") or path.startswith("/api/export/reimburse"):

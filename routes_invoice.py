@@ -19,6 +19,7 @@ from core import (
 )
 from db import db_session, now_str
 from routes_attachments import attachments_by_owner, purge_owner_attachments, remove_files
+from routes_records import log_operation
 from parsers import (
     clean_name,
     clean_text,
@@ -160,6 +161,7 @@ def api_project_create():
              p["party_b"], p["invoice_tax_rate"], p["manager"], p["archive_no"], p["archive_content"], ts, ts),
         )
         row = dict(conn.execute("SELECT * FROM projects WHERE id=?", (cur.lastrowid,)).fetchone())
+        log_operation(conn, "projects", "manual", cid, f"新增项目 {p['code']}", p["name"], [row["id"]])
     return jsonify(ok=True, project=row)
 
 
@@ -228,6 +230,7 @@ def api_project_import_commit():
     if not rows:
         raise ValueError("没有可导入的项目")
     inserted = updated = skipped = 0
+    inserted_ids = []
     with db_session() as conn:
         get_company_or_404(conn, cid)
         ts = now_str()
@@ -271,13 +274,21 @@ def api_project_import_commit():
             else:
                 if seq is None:
                     seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM projects").fetchone()[0]
-                conn.execute(
+                cur = conn.execute(
                     """INSERT INTO projects(company_id, seq, code, name, contract_amount, sign_date, source, party_a, party_b,
                        invoice_tax_rate, manager, archive_no, archive_content, created_at, updated_at)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     [cid, seq, code[:60]] + vals + [ts, ts],
                 )
+                inserted_ids.append(cur.lastrowid)
                 inserted += 1
+        if inserted_ids:
+            log_operation(
+                conn, "projects", "import", cid,
+                clean_text(data.get("filename")) or "导入项目编码表",
+                f"新增 {inserted} 个 · 更新 {updated} 个 · 跳过 {skipped} 个",
+                inserted_ids, row_count=inserted,
+            )
         projects = sort_projects([dict(r) for r in conn.execute("SELECT * FROM projects").fetchall()])
     return jsonify(ok=True, inserted=inserted, updated=updated, skipped=skipped, projects=projects)
 
@@ -452,6 +463,8 @@ def api_invoice_commit():
     inserted = skipped = 0
     receipts_added = 0
     errors = []
+    inserted_ids = []
+    inserted_kinds = []
     with db_session() as conn:
         get_company_or_404(conn, cid)
         ts = now_str()
@@ -474,7 +487,7 @@ def api_invoice_commit():
                     if conn.execute("SELECT 1 FROM invoices_in WHERE company_id=? AND invoice_no=?", (cid, invoice_no)).fetchone():
                         skipped += 1
                         continue
-                    conn.execute(
+                    cur = conn.execute(
                         """INSERT INTO invoices_in(company_id, date, seller, invoice_type, amount_total, amount_excl, tax_amount, tax_rate, invoice_no, buyer, content, filename, created_at, updated_at)
                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (cid, inv_date, seller[:200], clean_text(it.get("invoice_type") or it.get("full_type")) or "发票",
@@ -482,6 +495,8 @@ def api_invoice_commit():
                          invoice_no[:40], clean_text(it.get("buyer"))[:200], clean_text(it.get("content"))[:200],
                          clean_text(it.get("filename"))[:260], ts, ts),
                     )
+                    inserted_ids.append(cur.lastrowid)
+                    inserted_kinds.append("in")
                     inserted += 1
                 else:
                     buyer = clean_text(it.get("buyer"))
@@ -523,9 +538,24 @@ def api_invoice_commit():
                                 (cid, code, rd, ramt, "manual", clean_text(rc.get("note"))[:200] or "原有销售台账导入", ts),
                             )
                             receipts_added += 1
+                    inserted_ids.append(cur.lastrowid)
+                    inserted_kinds.append("out")
                     inserted += 1
             except Exception as e:
                 errors.append({"invoice_no": it.get("invoice_no"), "error": str(e)})
+        if inserted_ids:
+            parts = []
+            n_in = sum(1 for k in inserted_kinds if k == "in")
+            n_out = sum(1 for k in inserted_kinds if k == "out")
+            if n_out:
+                parts.append(f"销项 {n_out} 张")
+            if n_in:
+                parts.append(f"进项 {n_in} 张")
+            log_operation(
+                conn, "invoices", "import", cid,
+                clean_text(data.get("title")) or "导入发票",
+                " · ".join(parts), inserted_ids, inserted_kinds, row_count=len(inserted_ids),
+            )
     return jsonify(ok=True, inserted=inserted, skipped=skipped, receipts_added=receipts_added, errors=errors)
 
 
@@ -721,6 +751,8 @@ def api_invoice_in_create():
              p["invoice_no"], p["buyer"], p["content"], ts, ts),
         )
         row = dict(conn.execute("SELECT * FROM invoices_in WHERE id=?", (cur.lastrowid,)).fetchone())
+        log_operation(conn, "invoices", "manual", cid, f"新增进项发票 {p['invoice_no']}", p["seller"],
+                      [row["id"]], ["in"])
     return jsonify(ok=True, invoice=row)
 
 
@@ -771,6 +803,8 @@ def api_invoice_out_create():
              p["amount_excl"], p["tax_amount"], p["tax_rate"], p["project_code"], p["project_name"], p["has_contract"], p["note"], ts, ts),
         )
         row = dict(conn.execute("SELECT * FROM invoices_out WHERE id=?", (cur.lastrowid,)).fetchone())
+        log_operation(conn, "invoices", "manual", cid, f"新增销项发票 {p['invoice_no']}", p["buyer"],
+                      [row["id"]], ["out"])
     return jsonify(ok=True, invoice=row)
 
 

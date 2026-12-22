@@ -1,0 +1,289 @@
+# -*- coding: utf-8 -*-
+"""业务部：招投标一览表（字段对应《招投标一览表.xlsx》投标信息汇总表）。
+
+支持：列表查询（区域 / 业主单位 / 投标单位 / 中标单位 / 关键字筛选）、新增、修改、删除、
+按原表格式导入预览与提交、按原表版式导出 Excel。
+"""
+import re
+from datetime import datetime
+
+from flask import Blueprint, jsonify, request
+
+import exports as xls
+from core import body, get_company_or_404, query_int, xlsx_response
+from db import db_session, now_str
+from parsers import clean_text, parse_bidding_workbook, parse_date, to_float
+
+bp = Blueprint("bidding", __name__)
+
+_TEXT_FIELDS = ("date", "time", "project_name", "region", "owner_unit", "participated",
+                "bidder_unit", "winner_unit", "remark")
+_MONEY_FIELDS = ("control_price", "bid_price", "signup_fee", "guarantee_fee", "bid_doc_fee", "qualification_fee")
+
+
+def _opt_money(v):
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, str) and not v.strip():
+        return None
+    if v in ("/", "-", "—", ""):
+        return None
+    amt = round(to_float(v), 2)
+    if amt < 0:
+        raise ValueError("金额不能为负数")
+    return amt
+
+
+def _norm_time(v) -> str:
+    s = clean_text(v)
+    if not s:
+        return ""
+    m = re.match(r"^(\d{1,2})[:：时](\d{1,2})?", s)
+    if m:
+        hh, mm = int(m.group(1)), int(m.group(2) or 0)
+        if 0 <= hh < 24 and 0 <= mm < 60:
+            return f"{hh:02d}:{mm:02d}"
+    if re.fullmatch(r"\d{1,2}", s):
+        hh = int(s)
+        if 0 <= hh < 24:
+            return f"{hh:02d}:00"
+    raise ValueError(f"时间格式无效：{s}（请使用 09:00 形式）")
+
+
+def _bid_payload(data, existing=None):
+    def pick(key, default=""):
+        if key in data:
+            return data.get(key)
+        return existing[key] if existing is not None else default
+
+    raw_name = clean_text(pick("project_name"))
+    if not raw_name:
+        raise ValueError("请填写项目名称")
+    raw_date = clean_text(pick("date"))
+    date_s = ""
+    if raw_date:
+        date_s = parse_date(raw_date)
+        if not date_s:
+            raise ValueError("日期格式无效，请使用 2023-01-19 形式")
+    p = {
+        "date": date_s,
+        "time": _norm_time(pick("time")),
+        "project_name": raw_name[:300],
+        "region": clean_text(pick("region"))[:60],
+        "owner_unit": clean_text(pick("owner_unit"))[:200],
+        "control_price": _opt_money(data.get("control_price") if "control_price" in data else (existing["control_price"] if existing is not None else None)),
+        "bid_price": _opt_money(data.get("bid_price") if "bid_price" in data else (existing["bid_price"] if existing is not None else None)),
+        "participated": clean_text(pick("participated"))[:20],
+        "bidder_unit": clean_text(pick("bidder_unit"))[:200],
+        "winner_unit": clean_text(pick("winner_unit"))[:200],
+        "remark": clean_text(pick("remark"))[:500],
+        "signup_fee": _opt_money(data.get("signup_fee") if "signup_fee" in data else (existing["signup_fee"] if existing is not None else None)),
+        "guarantee_fee": _opt_money(data.get("guarantee_fee") if "guarantee_fee" in data else (existing["guarantee_fee"] if existing is not None else None)),
+        "bid_doc_fee": _opt_money(data.get("bid_doc_fee") if "bid_doc_fee" in data else (existing["bid_doc_fee"] if existing is not None else None)),
+        "qualification_fee": _opt_money(data.get("qualification_fee") if "qualification_fee" in data else (existing["qualification_fee"] if existing is not None else None)),
+    }
+    return p
+
+
+def _money_key(v):
+    return "" if v is None else f"{round(float(v), 2):.2f}"
+
+
+def _bid_dedupe_key(row):
+    return (
+        clean_text(row.get("date")),
+        clean_text(row.get("time")),
+        clean_text(row.get("project_name")),
+        clean_text(row.get("region")),
+        clean_text(row.get("owner_unit")),
+        clean_text(row.get("bidder_unit")),
+        clean_text(row.get("winner_unit")),
+        _money_key(row.get("control_price")),
+        _money_key(row.get("bid_price")),
+    )
+
+
+def _split_bidders(text: str):
+    return [x.strip() for x in re.split(r"[、,，;；/|]+", text or "") if x.strip()]
+
+
+def _bid_options(conn, cid: int):
+    regions, owners, bidders, winners = set(), set(), set(), set()
+    for r in conn.execute(
+        "SELECT DISTINCT region, owner_unit, bidder_unit, winner_unit FROM bids WHERE company_id=?", (cid,)
+    ).fetchall():
+        if clean_text(r["region"]):
+            regions.add(clean_text(r["region"]))
+        if clean_text(r["owner_unit"]):
+            owners.add(clean_text(r["owner_unit"]))
+        for b in _split_bidders(r["bidder_unit"]):
+            bidders.add(b)
+        if clean_text(r["winner_unit"]):
+            winners.add(clean_text(r["winner_unit"]))
+    return {
+        "regions": sorted(regions),
+        "owner_units": sorted(owners),
+        "bidder_units": sorted(bidders),
+        "winner_units": sorted(winners),
+    }
+
+
+def _bid_where(args, cid: int):
+    where = ["company_id=?"]
+    params = [cid]
+    region = clean_text(args.get("region"))
+    if region:
+        where.append("region=?")
+        params.append(region)
+    owner = clean_text(args.get("owner_unit"))
+    if owner:
+        where.append("owner_unit=?")
+        params.append(owner)
+    bidder = clean_text(args.get("bidder_unit"))
+    if bidder:
+        where.append("bidder_unit LIKE ?")
+        params.append(f"%{bidder}%")
+    winner = clean_text(args.get("winner_unit"))
+    if winner:
+        where.append("winner_unit=?")
+        params.append(winner)
+    q = clean_text(args.get("q"))
+    if q:
+        like = f"%{q}%"
+        where.append("(project_name LIKE ? OR region LIKE ? OR owner_unit LIKE ? OR bidder_unit LIKE ? OR winner_unit LIKE ? OR remark LIKE ?)")
+        params.extend([like] * 6)
+    return " AND ".join(where), params
+
+
+@bp.get("/api/bids")
+def api_bids():
+    cid = query_int("company_id")
+    if not cid:
+        raise ValueError("缺少公司参数")
+    with db_session() as conn:
+        get_company_or_404(conn, cid)
+        where, params = _bid_where(request.args, cid)
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT * FROM bids WHERE {where} ORDER BY CASE WHEN date='' THEN 1 ELSE 0 END, date DESC, id DESC",
+            params,
+        ).fetchall()]
+        options = _bid_options(conn, cid)
+    return jsonify(ok=True, bids=rows, total=len(rows), options=options)
+
+
+@bp.post("/api/bids")
+def api_bid_create():
+    data = body()
+    cid = int(data.get("company_id") or 0)
+    with db_session() as conn:
+        get_company_or_404(conn, cid)
+        p = _bid_payload(data)
+        ts = now_str()
+        cur = conn.execute(
+            """INSERT INTO bids(company_id, date, time, project_name, region, owner_unit, control_price, bid_price,
+               participated, bidder_unit, winner_unit, remark, signup_fee, guarantee_fee, bid_doc_fee, qualification_fee,
+               created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (cid, p["date"], p["time"], p["project_name"], p["region"], p["owner_unit"], p["control_price"],
+             p["bid_price"], p["participated"], p["bidder_unit"], p["winner_unit"], p["remark"], p["signup_fee"],
+             p["guarantee_fee"], p["bid_doc_fee"], p["qualification_fee"], ts, ts),
+        )
+        row = dict(conn.execute("SELECT * FROM bids WHERE id=?", (cur.lastrowid,)).fetchone())
+    return jsonify(ok=True, bid=row)
+
+
+@bp.put("/api/bids/<int:bid>")
+def api_bid_update(bid):
+    data = body()
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM bids WHERE id=?", (bid,)).fetchone()
+        if not row:
+            raise ValueError("投标记录不存在")
+        existing = dict(row)
+        p = _bid_payload(data, existing)
+        conn.execute(
+            """UPDATE bids SET date=?, time=?, project_name=?, region=?, owner_unit=?, control_price=?, bid_price=?,
+               participated=?, bidder_unit=?, winner_unit=?, remark=?, signup_fee=?, guarantee_fee=?, bid_doc_fee=?,
+               qualification_fee=?, updated_at=? WHERE id=?""",
+            (p["date"], p["time"], p["project_name"], p["region"], p["owner_unit"], p["control_price"], p["bid_price"],
+             p["participated"], p["bidder_unit"], p["winner_unit"], p["remark"], p["signup_fee"], p["guarantee_fee"],
+             p["bid_doc_fee"], p["qualification_fee"], now_str(), bid),
+        )
+        row = dict(conn.execute("SELECT * FROM bids WHERE id=?", (bid,)).fetchone())
+    return jsonify(ok=True, bid=row)
+
+
+@bp.delete("/api/bids/<int:bid>")
+def api_bid_delete(bid):
+    with db_session() as conn:
+        row = conn.execute("SELECT id FROM bids WHERE id=?", (bid,)).fetchone()
+        if not row:
+            raise ValueError("投标记录不存在")
+        conn.execute("DELETE FROM bids WHERE id=?", (bid,))
+    return jsonify(ok=True)
+
+
+@bp.post("/api/bids/import/preview")
+def api_bid_import_preview():
+    f = request.files.get("file")
+    if not f or not f.filename:
+        raise ValueError("请选择招投标一览表文件")
+    parsed = parse_bidding_workbook(f.filename, f.read())
+    return jsonify(ok=True, **parsed, filename=f.filename)
+
+
+@bp.post("/api/bids/import/commit")
+def api_bid_import_commit():
+    data = body()
+    cid = int(data.get("company_id") or 0)
+    rows = data.get("rows") or []
+    if not rows:
+        raise ValueError("没有可导入的投标记录")
+    inserted = skipped = invalid = 0
+    with db_session() as conn:
+        get_company_or_404(conn, cid)
+        existing = set()
+        for r in conn.execute(
+            """SELECT date, time, project_name, region, owner_unit, bidder_unit, winner_unit, control_price, bid_price
+               FROM bids WHERE company_id=?""", (cid,),
+        ).fetchall():
+            existing.add(_bid_dedupe_key(dict(r)))
+        ts = now_str()
+        for raw in rows:
+            try:
+                p = _bid_payload(raw)
+            except ValueError:
+                invalid += 1
+                continue
+            key = _bid_dedupe_key(p)
+            if key in existing:
+                skipped += 1
+                continue
+            existing.add(key)
+            conn.execute(
+                """INSERT INTO bids(company_id, date, time, project_name, region, owner_unit, control_price, bid_price,
+                   participated, bidder_unit, winner_unit, remark, signup_fee, guarantee_fee, bid_doc_fee, qualification_fee,
+                   created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (cid, p["date"], p["time"], p["project_name"], p["region"], p["owner_unit"], p["control_price"],
+                 p["bid_price"], p["participated"], p["bidder_unit"], p["winner_unit"], p["remark"], p["signup_fee"],
+                 p["guarantee_fee"], p["bid_doc_fee"], p["qualification_fee"], ts, ts),
+            )
+            inserted += 1
+    return jsonify(ok=True, inserted=inserted, skipped=skipped, invalid=invalid)
+
+
+@bp.get("/api/export/bids")
+def api_export_bids():
+    cid = query_int("company_id")
+    if not cid:
+        raise ValueError("缺少公司参数")
+    with db_session() as conn:
+        get_company_or_404(conn, cid)
+        where, params = _bid_where(request.args, cid)
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT * FROM bids WHERE {where} ORDER BY CASE WHEN date='' THEN 1 ELSE 0 END, date ASC, id ASC",
+            params,
+        ).fetchall()]
+    bio = xls.bidding_workbook(rows)
+    return xlsx_response(bio, f"招投标一览表_{datetime.now().strftime('%Y%m%d')}.xlsx")

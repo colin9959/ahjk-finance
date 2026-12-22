@@ -658,6 +658,51 @@ CREATE TABLE IF NOT EXISTS approval_workflows (
     steps_json TEXT NOT NULL DEFAULT '[]',
     updated_at TEXT NOT NULL
 );
+
+-- v1.4.0：业务部 · 招投标一览表（按公司隔离；字段对应《招投标一览表.xlsx》投标信息汇总表）
+CREATE TABLE IF NOT EXISTS bids (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    date TEXT NOT NULL DEFAULT '',
+    time TEXT NOT NULL DEFAULT '',
+    project_name TEXT NOT NULL DEFAULT '',
+    region TEXT NOT NULL DEFAULT '',
+    owner_unit TEXT NOT NULL DEFAULT '',
+    control_price REAL,
+    bid_price REAL,
+    participated TEXT NOT NULL DEFAULT '',
+    bidder_unit TEXT NOT NULL DEFAULT '',
+    winner_unit TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    signup_fee REAL,
+    guarantee_fee REAL,
+    bid_doc_fee REAL,
+    qualification_fee REAL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bids_company ON bids(company_id, date);
+
+-- v1.4.0：项目编码库 / 发票查询统计 / 报销登记 的导入记录与新增记录
+CREATE TABLE IF NOT EXISTS op_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module TEXT NOT NULL DEFAULT '',
+    op_type TEXT NOT NULL DEFAULT 'import',
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    row_count INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_op_batches_module ON op_batches(company_id, module, id);
+CREATE TABLE IF NOT EXISTS op_batch_items (
+    batch_id INTEGER NOT NULL REFERENCES op_batches(id) ON DELETE CASCADE,
+    record_id INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (batch_id, record_id, kind)
+);
 """
 
 

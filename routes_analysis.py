@@ -35,6 +35,7 @@ from parsers import (
     parse_reimburse_workbook,
     to_float,
 )
+from routes_records import log_operation
 
 bp = Blueprint("analysis", __name__)
 
@@ -1831,6 +1832,12 @@ def api_reimburse_create():
         )
         row = dict(conn.execute("SELECT * FROM reimbursements WHERE id=?", (cur.lastrowid,)).fetchone())
         row["stat_date"] = row["pay_date"] or row["date"]
+        log_operation(
+            conn, "reimburse", "manual", cid,
+            f"新增报销 {p['payee']} ¥{p['amount']:.2f}",
+            " ".join(x for x in (p["project_code"], p["project_name"], p["content"]) if x),
+            [row["id"]],
+        )
     return jsonify(ok=True, reimbursement=row)
 
 
@@ -1915,6 +1922,7 @@ def api_reimburse_import_commit():
         raise ValueError("没有可导入的报销记录")
     inserted = skipped = invalid = 0
     errors = []
+    inserted_ids = []
     with db_session() as conn:
         get_company_or_404(conn, cid)
         # 项目编码库全公司共用
@@ -1941,13 +1949,25 @@ def api_reimburse_import_commit():
                 skipped += 1
                 continue
             existing.add(key)
-            conn.execute(
+            cur = conn.execute(
                 """INSERT INTO reimbursements(company_id, date, payee, amount, project_code, project_name, content, type, pay_method, pay_date, note, source, created_at, updated_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,'import',?,?)""",
                 (cid, d, payee[:100], amount, code[:60], pname[:200], content, typ, clean_text(raw.get("pay_method"))[:100],
                  pay_date, clean_text(raw.get("note"))[:300], ts, ts),
             )
+            inserted_ids.append(cur.lastrowid)
             inserted += 1
+        if inserted_ids:
+            detail = f"新增 {inserted} 条"
+            if skipped:
+                detail += f" · 跳过重复 {skipped} 条"
+            if invalid:
+                detail += f" · 无效 {invalid} 条"
+            log_operation(
+                conn, "reimburse", "import", cid,
+                clean_text(data.get("filename")) or "导入报销数据",
+                detail, inserted_ids, row_count=inserted,
+            )
     return jsonify(ok=True, inserted=inserted, skipped=skipped, invalid=invalid, errors=errors[:20])
 
 

@@ -16,6 +16,7 @@
     approval_payment: { title: '付款申请', perm: 'approval_payment', render: (c) => App.Pages.approvalPayment.render(c) },
     approval_invoice: { title: '开票申请', perm: 'approval_invoice', render: (c) => App.Pages.approvalInvoice.render(c) },
     approval_deposit: { title: '保证金申请', perm: 'approval_deposit', render: (c) => App.Pages.approvalDeposit.render(c) },
+    bidding: { title: '招投标一览表', perm: 'bidding', render: (c) => App.Pages.bidding.render(c) },
     biz_settlement: { title: '合作项目结算', perm: 'biz_settlement', render: (c) => App.Pages.bizSettlement.render(c) },
     warehouse: { title: '仓管台账', perm: 'warehouse', render: (c) => App.Pages.warehouse.render(c) },
     certificates: { title: '证书统计', perm: 'certificates', render: (c) => App.Pages.certificates.render(c) },
@@ -24,7 +25,7 @@
     types: { title: '费用类型管理', perm: 'admin', render: (c) => renderTypes(c) },
   };
   const PAGE_ORDER = ['home', 'projects', 'approval_payment', 'reimburse', 'approval_invoice', 'invoices', 'parties',
-    'collections', 'approval_deposit', 'guarantee', 'ledger', 'summary', 'approval_purchase', 'biz_settlement', 'warehouse', 'certificates', 'users', 'types'];
+    'collections', 'approval_deposit', 'guarantee', 'ledger', 'summary', 'approval_purchase', 'bidding', 'biz_settlement', 'warehouse', 'certificates', 'users', 'types'];
 
   let currentPage = '';
   let certAlertShowing = false;
@@ -177,8 +178,8 @@
         `<div class="help-steps">` +
         `<div class="help-step"><div class="n">财务部</div><div class="t">项目与发票 · 账务 · 统计与分析 · 审批</div><div class="d">01 项目编码库、02 付款申请、03 报销登记、04 开票申请、05 发票查询统计、06 供应商库、07 项目回款统计、08 保证金申请、09 保证金查询、10 流水表、11 汇总查询统计。付款 / 开票 / 保证金申请审批全部通过后推送财务部首页待办办理并上传回单 / 发票。</div></div>` +
         `<div class="help-step"><div class="n">工程部</div><div class="t">12 采购申请 · 确认收货</div><div class="d">所有人可发起采购申请，按管理员配置的审批流程逐人审批；全部同意后推送至首页工程部该笔采购申请人待办：该笔采购需办理“上传收货单（可选）-填写收货时间-点击确认收货”。审批完成后支持打印与导出 PDF。</div></div>` +
-        `<div class="help-step"><div class="n">业务部</div><div class="t">13 合作项目结算</div><div class="d">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票 PDF / 税务局导出 Excel 识别，也可手动录入；数据独立保存，不写入财务部发票查询统计。可按项目编号查询并导出与《合作项目结算》同版式的 Excel。</div></div>` +
-        `<div class="help-step"><div class="n">综合部</div><div class="t">14 仓管台账 · 15 证书统计</div><div class="d">仓管台账包含参数表、入库记录、出库记录、库存统计四个小模块，支持导入现有《仓库台账》Excel；出库记录可按项目编码查询与导出，四类数据均支持批量删除。证书统计分为公司证书与人员证书，记录有效期，到期前 6 个月开始预警，剩余 3 个月或已过期时每次进入证书统计栏目会弹窗提醒（仓管台账不弹窗）。</div></div>` +
+        `<div class="help-step"><div class="n">业务部</div><div class="t">13 招投标一览表 · 14 合作项目结算</div><div class="d">招投标一览表按《招投标一览表》原表格式导入与导出 Excel，字段含日期、时间、项目名称、区域、业主单位、控制价、中标价、是否参与、投标单位、中标单位、备注及报名费 / 保函费 / 标书费 / 资质费，支持按区域、业主单位、投标单位、中标单位筛选。合作项目结算按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细；开票与成本票支持电子发票 PDF / 税务局导出 Excel 识别，也可手动录入；数据独立保存，不写入财务部发票查询统计。可按项目编号查询并导出与《合作项目结算》同版式的 Excel。</div></div>` +
+        `<div class="help-step"><div class="n">综合部</div><div class="t">15 仓管台账 · 16 证书统计</div><div class="d">仓管台账包含参数表、入库记录、出库记录、库存统计四个小模块，支持导入现有《仓库台账》Excel；出库记录可按项目编码查询与导出，四类数据均支持批量删除。证书统计分为公司证书与人员证书，记录有效期，到期前 6 个月开始预警，剩余 3 个月或已过期时每次进入证书统计栏目会弹窗提醒（仓管台账不弹窗）。</div></div>` +
         `</div>` +
         `<div class="mini-title"><span>审批模块</span><span class="line"></span></div>` +
         `<ul class="help-list">` +
@@ -195,6 +196,9 @@
         `</ul>` +
         `<div class="mini-title"><span>常见问题</span><span class="line"></span></div>` +
         `<ul class="help-list">` +
+        `<li><b>导入/新增记录与删除：</b>项目编码库、发票查询统计、报销登记页面右上角均有「导入/新增记录」按钮，与流水表的导入记录一样按批次列出近期的导入与新增记录；在记录中删除会同时删除该次写入的全部数据，<b>仅管理员可操作</b>并需两次确认；若项目已被销售发票引用，该项目不会被删除并会提示。</li>` +
+        `<li><b>流水表导入预览改类型：</b>导入银行流水或导入已有流水表时，预览表格的「类型」列可直接下拉修改费用类型，确认导入后按所选类型入库（未修改的沿用系统自动推断的类型）。</li>` +
+        `<li><b>模块权限级别：</b>管理员为普通用户分配模块时可选择「全部」「只浏览（可导出和打印）」「只新增不可删除（严格只新增）」，各模块按钮会按所选级别显示或禁用。</li>` +
         `<li><b>删除流水为什么要点两次？</b>删除属于不可恢复操作：第一遍核对内容，第二遍确认“不可恢复”后才会真正删除；仓管台账、证书统计的批量删除同样需要两遍确认。</li>` +
         `<li><b>合作项目结算的计算口径？</b>进项税差额 = 开票信息税额合计 − 预缴税款税额合计 − 成本发票税额合计（增值税普通发票税额记为“-”，不计入成本发票税额合计）；成本票差额 = 开票信息含税金额合计 − 成本发票含税金额合计；支付明细中，该销售单位首次发票剩余金额 = 该单位成本发票含税金额合计 − 本次支付，之后 = 上次剩余金额 − 本次支付；库存金额首次 = 回款金额合计 − 本次支付，之后 = 上次库存金额 − 本次支付。</li>` +
         `<li><b>导入已有流水表提示“冲突”怎么办？</b>日期、交易方、金额都相同的记录会被识别为冲突，弹出提示后可选择“覆盖已有记录”或“跳过相同记录”。</li>` +

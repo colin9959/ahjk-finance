@@ -4,7 +4,7 @@ import csv
 import io
 import re
 import unicodedata
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from html.parser import HTMLParser
 
 import pdfplumber
@@ -779,6 +779,149 @@ def parse_project_workbook(filename: str, data: bytes):
         if parsed:
             return {"sheet": sh["name"], "header_row": header_idx + 1, "rows": parsed, "total": len(parsed)}
     raise ValueError("未找到项目编码表：需要包含“项目编码、项目名称”表头的工作表。")
+
+
+# ---------------------------------------------------------------------------
+# 招投标一览表解析（业务部）
+# ---------------------------------------------------------------------------
+
+def _bidding_time_text(v) -> str:
+    """把时间单元格统一为 HH:MM 文本；支持 time / datetime / Excel 小数 / 文本。"""
+    if v is None or v == "":
+        return ""
+    if isinstance(v, datetime):
+        return v.strftime("%H:%M")
+    if isinstance(v, time):
+        return v.strftime("%H:%M")
+    if isinstance(v, bool):
+        return ""
+    if isinstance(v, (int, float)):
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            return ""
+        if 0 <= fv < 1:
+            total = int(round(fv * 24 * 60))
+        else:
+            total = int(round(fv * 60))
+        total %= 24 * 60
+        return f"{total // 60:02d}:{total % 60:02d}"
+    s = clean_text(v)
+    if not s:
+        return ""
+    m = re.search(r"(\d{1,2})\s*[:：时点]\s*(\d{1,2})?", s)
+    if m:
+        hh, mm = int(m.group(1)), int(m.group(2) or 0)
+        if 0 <= hh < 24 and 0 <= mm < 60:
+            return f"{hh:02d}:{mm:02d}"
+    if re.fullmatch(r"\d{1,2}", s):
+        hh = int(s)
+        if 0 <= hh < 24:
+            return f"{hh:02d}:00"
+    return s
+
+
+def _bidding_opt_money(v):
+    """可选金额：空 / 无内容返回 None，其余转为两位小数。"""
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        try:
+            if isinstance(v, float) and v != v:
+                return None
+        except Exception:
+            pass
+        return round(float(v), 2)
+    s = clean_text(v)
+    if not s or s in ("/", "-", "--", "—", "无"):
+        return None
+    return round(to_float(v), 2)
+
+
+def parse_bidding_workbook(filename: str, data: bytes):
+    """解析《招投标一览表》工作簿中的「投标信息汇总表」（忽略各投标单位费用明细子表）。"""
+    sheets = read_tabular(filename, data)
+    # 优先找名称含“投标 / 汇总”的工作表，其次按原顺序
+    ordered = sorted(sheets, key=lambda s: (0 if ("投标" in (s["name"] or "") or "汇总" in (s["name"] or "")) else 1))
+    for sh in ordered:
+        rows = sh["rows"]
+        header_idx = None
+        for i, r in enumerate(rows[:20]):
+            h = [_hdr_norm(x) for x in r]
+            joined = "|".join(h)
+            if "项目名称" in joined and ("区域" in joined or "业主单位" in joined or "控制价" in joined):
+                header_idx = i
+                break
+        if header_idx is None:
+            continue
+        h = [_hdr_norm(x) for x in rows[header_idx]]
+        cols = {
+            "seq": _find_col(h, exact=("序号",), contains=("序号",)),
+            "date": _find_col(h, exact=("日期",), contains=("日期",)),
+            "time": _find_col(h, exact=("时间",), contains=("时间",)),
+            "project_name": _find_col(h, exact=("项目名称",), contains=("项目名称",)),
+            "region": _find_col(h, exact=("区域",), contains=("区域",)),
+            "owner_unit": _find_col(h, exact=("业主单位",), contains=("业主单位",)),
+            "control_price": _find_col(h, exact=("控制价",), contains=("控制价",)),
+            "bid_price": _find_col(h, exact=("中标价",), contains=("中标价",)),
+            "participated": _find_col(h, exact=("是否参与",), contains=("是否参与",)),
+            "bidder_unit": _find_col(h, exact=("投标单位",), contains=("投标单位",)),
+            "winner_unit": _find_col(h, exact=("中标单位",), contains=("中标单位",)),
+            "remark": _find_col(h, exact=("备注",), contains=("备注",)),
+            "signup_fee": _find_col(h, exact=("报名费",), contains=("报名费",)),
+            "guarantee_fee": _find_col(h, exact=("保函费",), contains=("保函费",)),
+            "bid_doc_fee": _find_col(h, exact=("标书费",), contains=("标书费",)),
+            "qualification_fee": _find_col(h, exact=("资质费",), contains=("资质费",)),
+        }
+        if cols["project_name"] is None:
+            continue
+
+        def cval(r, key):
+            idx = cols[key]
+            return _cell(r, idx) if idx is not None else None
+
+        parsed = []
+        for r in rows[header_idx + 1:]:
+            if all(x is None or (isinstance(x, str) and not x.strip()) for x in r):
+                continue
+            project_name = clean_text(cval(r, "project_name"))
+            raw_date = cval(r, "date")
+            date_s = parse_date(raw_date)
+            if not date_s:
+                txt = clean_text(raw_date)
+                date_s = txt if re.search(r"\d", txt) else ""
+            region = clean_text(cval(r, "region"))
+            owner = clean_text(cval(r, "owner_unit"))
+            bidder = clean_text(cval(r, "bidder_unit"))
+            winner = clean_text(cval(r, "winner_unit"))
+            if not any([project_name, date_s, region, owner, bidder, winner]):
+                continue
+            if project_name in ("合计", "总计", "小计") or region in ("合计", "总计", "小计"):
+                continue
+            item = {
+                "date": date_s,
+                "time": _bidding_time_text(cval(r, "time")),
+                "project_name": project_name,
+                "region": region,
+                "owner_unit": owner,
+                "control_price": _bidding_opt_money(cval(r, "control_price")),
+                "bid_price": _bidding_opt_money(cval(r, "bid_price")),
+                "participated": clean_text(cval(r, "participated")),
+                "bidder_unit": bidder,
+                "winner_unit": winner,
+                "remark": clean_text(cval(r, "remark")),
+                "signup_fee": _bidding_opt_money(cval(r, "signup_fee")),
+                "guarantee_fee": _bidding_opt_money(cval(r, "guarantee_fee")),
+                "bid_doc_fee": _bidding_opt_money(cval(r, "bid_doc_fee")),
+                "qualification_fee": _bidding_opt_money(cval(r, "qualification_fee")),
+            }
+            parsed.append(item)
+        other = [s["name"] for s in sheets if s["name"] != sh["name"]]
+        return {"sheet": sh["name"], "header_row": header_idx + 1, "rows": parsed,
+                "total": len(parsed), "other_sheets": other}
+    raise ValueError("未找到招投标一览表：需要包含“项目名称、区域、业主单位、控制价”等表头的工作表。")
 
 
 # ---------------------------------------------------------------------------

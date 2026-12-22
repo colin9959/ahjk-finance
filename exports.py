@@ -632,3 +632,136 @@ def collection_detail_workbook(blocks, summary_spec=None, invoice_spec=None) -> 
     if not wb.sheetnames:
         wb.create_sheet("回款明细")
     return _save(wb)
+
+
+# ---------------------------------------------------------------------------
+# 业务部：招投标一览表（版式与附件《招投标一览表.xlsx》投标信息汇总表一致）
+# ---------------------------------------------------------------------------
+
+_BID_HEADERS = ["序号", "日期", "时间", "项目名称", "区域", "业主单位", "控制价", "中标价",
+                "是否参与", "投标单位", "中标单位", "备注", "报名费", "保函费", "标书费", "资质费"]
+_BID_WIDTHS = {"A": 5.375, "B": 12.125, "C": 7.875, "D": 69.0, "E": 8.5, "F": 28.375,
+               "G": 15.875, "H": 14.0, "I": 6.375, "J": 10.875, "K": 17.75, "L": 13.375,
+               "M": 5.375, "N": 5.375, "O": 5.375, "P": 5.375, "Q": 9.0}
+
+
+def _bid_date_text(s) -> str:
+    """YYYY-MM-DD → 原表习惯的 2023.1.19 文本；其它文本原样保留。"""
+    s = str(s or "").strip()
+    if len(s) >= 10 and s[4] == "-" and s[7] == "-":
+        try:
+            y, m, d = int(s[:4]), int(s[5:7]), int(s[8:10])
+            return f"{y}.{m}.{d}"
+        except ValueError:
+            return s
+    return s
+
+
+def _bid_time_value(s):
+    s = str(s or "").strip()
+    if not s:
+        return ""
+    try:
+        return datetime.strptime(s[:5], "%H:%M").time()
+    except ValueError:
+        return s
+
+
+def bidding_workbook(rows) -> io.BytesIO:
+    """rows: 招投标记录列表（字段与 bids 表一致），按当前顺序写入。"""
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "投标信息汇总表"
+    for col, w in _BID_WIDTHS.items():
+        ws.column_dimensions[col].width = w
+
+    black = Side(style="thin", color="FF000000")
+    border = Border(left=black, right=black, top=black, bottom=black)
+    blue_fill = PatternFill("solid", fgColor="FF00B0F0")
+    money_fmt = "0.00_);[Red]\\(0.00\\)"
+
+    # 第 1 行：标题（A1:L1 安徽交科招投标一览表；M1:P1 拟投标费用）
+    ws.merge_cells("A1:L1")
+    ws.merge_cells("M1:P1")
+    ws["A1"] = "安徽交科招投标一览表"
+    ws["M1"] = "拟投标费用"
+    for col in range(1, 17):
+        cell = ws.cell(row=1, column=col)
+        cell.font = Font(name=SONG, size=12, bold=True)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = Border(bottom=black)
+    ws.row_dimensions[1].height = 27.95
+
+    # 第 2 行：表头（A~L 蓝底加粗，M~P 无底色）
+    for j, h in enumerate(_BID_HEADERS, start=1):
+        cell = ws.cell(row=2, column=j, value=h)
+        cell.font = Font(name=SONG, size=12, bold=(j <= 12))
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=(j == 4))
+        cell.border = border
+        if j <= 12:
+            cell.fill = blue_fill
+    ws.cell(row=2, column=2).number_format = "mm-dd-yy"
+    ws.row_dimensions[2].height = 33.75
+
+    # 数据行（第 3 行起）
+    r = 3
+    for idx, b in enumerate(rows or [], start=1):
+        vals = [
+            "=ROW()-2",
+            _bid_date_text(b.get("date")),
+            _bid_time_value(b.get("time")),
+            b.get("project_name") or "",
+            b.get("region") or "",
+            b.get("owner_unit") or "",
+            b.get("control_price"),
+            b.get("bid_price"),
+            b.get("participated") or "",
+            b.get("bidder_unit") or "",
+            b.get("winner_unit") or "",
+            b.get("remark") or "",
+            b.get("signup_fee"),
+            b.get("guarantee_fee"),
+            b.get("bid_doc_fee"),
+            b.get("qualification_fee"),
+        ]
+        for j, v in enumerate(vals, start=1):
+            cell = ws.cell(row=r, column=j, value=v)
+            cell.font = Font(name=SONG, size=10)
+            cell.border = border
+            if j == 1:
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            elif j == 2:
+                cell.number_format = "mm-dd-yy"
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            elif j == 3:
+                cell.number_format = "h:mm"
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            elif j == 4:
+                cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            elif j in (7, 8):
+                cell.number_format = money_fmt
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            elif j in (5, 6, 9, 10, 11, 12):
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=(j in (6, 10, 11, 12)))
+            else:  # M~P 拟投标费用
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            # 空金额不写成 0，保持空白
+            if j in (7, 8, 13, 14, 15, 16) and v is None:
+                cell.value = None
+        ws.row_dimensions[r].height = 27.95
+        r += 1
+
+    # 是否参与下拉（是 / 否 / 弃），与附件一致：T1:T3 存放选项
+    for i, opt in enumerate(("是", "否", "弃"), start=1):
+        tc = ws.cell(row=i, column=20, value=opt)
+        tc.font = Font(name=SONG, size=12 if i < 3 else 10)
+        tc.alignment = Alignment(horizontal="center", vertical="center")
+    if r > 3:
+        dv = DataValidation(type="list", formula1="$T$1:$T$3", allow_blank=True)
+        ws.add_data_validation(dv)
+        dv.add(f"I3:I{r - 1}")
+        ws.auto_filter.ref = f"A2:P{r - 1}"
+    ws.freeze_panes = "A3"
+    return _save(wb)

@@ -1226,6 +1226,7 @@
       `<div><div class="page-title"><span class="num-tag">03</span>报销登记</div>` +
       `<div class="page-desc">支持从日常流水表的“报销”工作表导入，也可逐笔登记。记录日期、支付对象、支付金额、项目编码、项目名称、报销内容、类型、支付方式、支付日期、备注；<b>类型</b>决定该笔报销在“汇总查询统计”中归入哪个费用小类。统计区间按支付日期归属，未填支付日期时按报销日期。可按<b>项目编码</b>筛选某个项目的全部报销费用；上方为<b>报销明细</b>，下方“按项目汇总报销费用”会随日期/类型条件实时汇总。</div></div>` +
       `<div class="page-actions">` +
+      `<button class="btn" type="button" data-act="records">${ico('clock')}导入/新增记录</button>` +
       (canAdd ? `<button class="btn" type="button" data-act="import">${ico('upload')}导入报销数据</button>` : '') +
       (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增报销</button>` : '') +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +
@@ -1243,6 +1244,9 @@
     App.enhanceCombos(container);
     const bImport = container.querySelector('[data-act="import"]');
     if (bImport) bImport.addEventListener('click', () => openReimbImport(container));
+    container.querySelector('[data-act="records"]').addEventListener('click', () => {
+      App.openRecordsDrawer({ module: 'reimburse', onChanged: () => loadReimburse(container, false) });
+    });
     const bNew = container.querySelector('[data-act="new"]');
     if (bNew) bNew.addEventListener('click', () => reimbModal(container, null));
     container.querySelector('[data-act="export"]').addEventListener('click', () => {
@@ -1610,7 +1614,8 @@
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner sm"></span>正在导入…';
         try {
-          const r = await api('/api/reimburse/import/commit', { method: 'POST', body: { company_id: App.state.companyId, rows } });
+          const title = (filename + (sh && sh.name ? ' · ' + sh.name : '')).trim() || '导入报销数据';
+          const r = await api('/api/reimburse/import/commit', { method: 'POST', body: { company_id: App.state.companyId, rows, filename: title } });
           toast(`导入完成：新增 ${r.inserted} 条${r.skipped ? `，跳过重复 ${r.skipped} 条` : ''}${r.invalid ? `，无效 ${r.invalid} 条` : ''}`, r.invalid ? 'warn' : 'ok');
           m.close();
           await loadReimburse(container, false);

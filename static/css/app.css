@@ -1422,3 +1422,10 @@ body.mobile .login-card .input { height: 44px; font-size: 16px; }
 body.mobile .login-card .login-btn { height: 44px; font-size: 15px; }
 body.mobile .user-pop { right: -6px; min-width: 176px; }
 body.mobile .user-pop-item { padding: 11px 12px; font-size: 13.5px; }
+
+/* --------------------------------- v1.4.0 --------------------------------- */
+/* 导入预览表格：费用类型可直接下拉修改 */
+.preview-box .select.prev-type {
+  height: 28px; font-size: 12px; border-radius: 7px; padding: 0 22px 0 8px;
+  background-position: right 7px center; min-width: 104px; width: auto;
+}

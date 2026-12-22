@@ -886,6 +886,77 @@
   }
   App.doubleConfirmDelete = doubleConfirmDelete;
 
+  // ------------------------------------------------------------------ 导入 / 新增记录
+  // 项目编码库 / 发票查询统计 / 报销登记 共用：列出近期导入与新增记录；
+  // 删除记录会连带删除该次写入的数据，仅管理员可见可用（两次确认）。
+  const RECORD_MODULE_LABEL = { projects: '项目编码库', invoices: '发票查询统计', reimburse: '报销登记' };
+  function openRecordsDrawer(opts) {
+    opts = opts || {};
+    const module = opts.module || '';
+    const label = opts.title || RECORD_MODULE_LABEL[module] || '操作记录';
+    const dr = openDrawer({
+      title: `${label} · 导入/新增记录`,
+      sub: '近期导入与新增记录；删除记录会同时删除该次写入的数据（仅管理员）',
+      html: loadingHtml('正在加载记录…'),
+    });
+    async function loadList() {
+      let res;
+      try {
+        res = await api('/api/records' + qs({ company_id: App.state.companyId, module: module, limit: 50 }));
+      } catch (e) {
+        dr.setBody(emptyHtml('无法加载记录', e.message || '', '', 'clock'));
+        return;
+      }
+      const list = res.records || [];
+      if (!list.length) {
+        dr.setBody(emptyHtml('暂无导入/新增记录', '导入或新增数据后，会在这里留下近期记录，管理员可删除该次写入的数据。', '', 'clock'));
+        return;
+      }
+      const isAdmin = App.isAdmin();
+      dr.setBody(
+        `<div class="mini-table"><div class="table-wrap"><table class="tbl">` +
+        `<thead><tr><th>时间</th><th>方式</th><th>说明</th><th class="num">条数</th><th>操作人</th><th class="right">操作</th></tr></thead><tbody>` +
+        list.map((r) =>
+          `<tr>` +
+          `<td class="mono small nowrap">${esc((r.created_at || '').slice(0, 16))}</td>` +
+          `<td><span class="badge ${r.op_type === 'import' ? 'blue' : 'green'}">${r.op_type === 'import' ? '导入' : '新增'}</span></td>` +
+          `<td class="wrap small"><div class="strong">${esc(r.title || '—')}</div>${r.detail ? `<div class="muted">${esc(r.detail)}</div>` : ''}</td>` +
+          `<td class="num">${Number(r.row_count) || 0}</td>` +
+          `<td class="small nowrap">${esc(r.created_by_name || '—')}</td>` +
+          `<td class="ops">${isAdmin ? `<button class="btn link danger" type="button" data-rdel="${r.id}">删除记录</button>` : '<span class="muted small">—</span>'}</td>` +
+          `</tr>`
+        ).join('') +
+        `</tbody></table></div></div>` +
+        noticeHtml('info', isAdmin
+          ? '删除记录会同时删除该次导入或新增写入的数据，仅管理员可操作，需要两次确认。'
+          : '仅管理员可删除记录，当前账号仅可查看。'));
+      dr.body.querySelectorAll('[data-rdel]').forEach((btn) => btn.addEventListener('click', () => {
+        const r = list.find((x) => x.id === Number(btn.dataset.rdel));
+        if (!r) return;
+        const cnt = Number(r.row_count) || 0;
+        const way = r.op_type === 'import' ? '导入' : '新增';
+        doubleConfirmDelete({
+          title: `删除${way}记录（${cnt} 条）`,
+          text: '请核对以下记录，确认无误后进入第二步。',
+          box: `<div><b>${esc((r.created_at || '').slice(0, 16))}</b> · ${way} · ${cnt} 条</div><div class="muted">${esc(r.title || '')}${r.detail ? ' · ' + esc(r.detail) : ''}</div>`,
+          secondText: `再次确认：将删除该记录写入的 ${cnt} 条数据，且无法恢复。`,
+          confirmLabel: `我已知晓，删除该记录及 ${cnt} 条数据`,
+          onConfirm: async () => {
+            const res = await api('/api/records/' + r.id, { method: 'DELETE', body: { confirm1: true, confirm2: true } });
+            const deleted = Number(res.deleted) || 0;
+            if (res.skipped_note) toast(`已删除 ${deleted} 条；${res.skipped_note}`, 'warn');
+            else toast(`已删除 ${deleted} 条数据`, 'ok');
+            if (opts.onChanged) { try { await opts.onChanged(); } catch (e) { /* 页面刷新失败不影响记录列表 */ } }
+            await loadList();
+          },
+        });
+      }));
+    }
+    loadList();
+    return dr;
+  }
+  App.openRecordsDrawer = openRecordsDrawer;
+
   // ------------------------------------------------------------------ 日期区间
   function ymd(d) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');

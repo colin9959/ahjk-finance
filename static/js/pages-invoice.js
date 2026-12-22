@@ -61,6 +61,7 @@
       `<div><div class="page-title"><span class="num-tag">01</span>项目编码库</div>` +
       `<div class="page-desc">按项目编码表直接导入。项目编码用于销售发票的工程编号、报销登记以及回款统计；<b>同一账户下的所有公司共用同一份项目编码库</b>，任一公司新增、导入或修改后，其他公司立即可见可用；在销售发票中勾选项目编码后会自动带出工程名称。项目编码表按 <b>AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数</b>顺序排列；各模块选择项目编码的下拉框均可输入编码或名称模糊搜索。每个项目可在操作列「合同」中上传<b>合同扫描件</b>（按项目存放于 data/附件/合同/[项目编码-项目名称] 子文件夹，Docker / NAS 为 /data/附件/合同/[项目编码-项目名称]），支持预览、下载。</div></div>` +
       `<div class="page-actions">` +
+      `<button class="btn" type="button" data-act="records">${ico('clock')}导入/新增记录</button>` +
       (canAdd ? `<button class="btn" type="button" data-act="import">${ico('upload')}导入项目编码表</button>` : '') +
       (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增项目</button>` : '') +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +
@@ -75,6 +76,9 @@
 
     const bNew = container.querySelector('[data-act="new"]');
     if (bNew) bNew.addEventListener('click', () => projectModal(container, null));
+    container.querySelector('[data-act="records"]').addEventListener('click', () => {
+      App.openRecordsDrawer({ module: 'projects', onChanged: () => loadProjects(container, false) });
+    });
     const bImport = container.querySelector('[data-act="import"]');
     if (bImport) bImport.addEventListener('click', () => openProjectImport(container));
     container.querySelector('[data-act="export"]').addEventListener('click', () => {
@@ -296,7 +300,7 @@
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner sm"></span>正在导入…';
         try {
-          const r = await api('/api/projects/import/commit', { method: 'POST', body: { company_id: App.state.companyId, rows, mode } });
+          const r = await api('/api/projects/import/commit', { method: 'POST', body: { company_id: App.state.companyId, rows, mode, filename } });
           toast(`导入完成：新增 ${r.inserted} 个，更新 ${r.updated} 个${r.skipped ? `，跳过 ${r.skipped} 个` : ''}`, 'ok');
           m.close();
           await loadProjects(container, false);
@@ -372,6 +376,7 @@
       `<div><div class="page-title"><span class="num-tag">05</span>发票查询统计</div>` +
       `<div class="page-desc">导入进项成本发票与销售发票，支持 PDF 电子发票自动识别、税务局导出 Excel（全量发票查询导出结果）与原有发票台账 Excel 导入。销售发票可勾选项目编码自动带出工程名称、勾选有无合同；销售发票列表不显示已收金额与收款状态；回款流水对应到<b>项目</b>、不再对应到单张发票，项目回款情况请到“项目回款统计”查看与维护（详情抽屉只读展示所属项目的回款记录）。</div></div>` +
       `<div class="page-actions">` +
+      `<button class="btn" type="button" data-act="records">${ico('clock')}导入/新增记录</button>` +
       (canAdd ? `<button class="btn" type="button" data-act="pdf">${ico('receipt')}识别发票 PDF</button>` : '') +
       (canAdd ? `<button class="btn" type="button" data-act="excel">${ico('upload')}导入发票 Excel</button>` : '') +
       (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}手工新增</button>` : '') +
@@ -406,6 +411,9 @@
     if (bNew) bNew.addEventListener('click', () => {
       if (inv.kind === 'out') invoiceOutModal(container, null);
       else invoiceInModal(container, null);
+    });
+    container.querySelector('[data-act="records"]').addEventListener('click', () => {
+      App.openRecordsDrawer({ module: 'invoices', onChanged: () => loadInvoices(container, false) });
     });
     container.querySelector('[data-act="export"]').addEventListener('click', () => {
       const q = qs({ company_id: App.state.companyId, kind: inv.kind, date_from: f.date_from, date_to: f.date_to, q: f.q });
@@ -720,7 +728,9 @@
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner sm"></span>正在入库…';
         try {
-          const r = await api('/api/invoices/commit', { method: 'POST', body: { kind, company_id: App.state.companyId, items: picked } });
+          const srcNames = Array.from(new Set(picked.map((x) => x.filename).filter(Boolean)));
+          const title = srcNames.length ? `识别发票 PDF：${srcNames.slice(0, 3).join('、')}${srcNames.length > 3 ? ' 等' : ''}` : '识别发票 PDF';
+          const r = await api('/api/invoices/commit', { method: 'POST', body: { kind, company_id: App.state.companyId, items: picked, title } });
           toast(`入库完成：新增 ${r.inserted} 张${r.receipts_added ? `，含回款记录 ${r.receipts_added} 笔` : ''}${r.skipped ? `，跳过重复 ${r.skipped} 张` : ''}${(r.errors && r.errors.length) ? `，失败 ${r.errors.length} 张` : ''}`, 'ok');
           if (r.errors && r.errors.length) console.warn('发票入库失败项', r.errors);
           m.close();
@@ -933,7 +943,9 @@
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner sm"></span>正在入库…';
         try {
-          const r = await api('/api/invoices/commit', { method: 'POST', body: { kind, company_id: App.state.companyId, items: picked } });
+          const srcNames = (files || []).map((f) => f.filename).filter(Boolean);
+          const title = srcNames.length ? `导入发票 Excel：${srcNames.slice(0, 3).join('、')}${srcNames.length > 3 ? ' 等' : ''}` : '导入发票 Excel';
+          const r = await api('/api/invoices/commit', { method: 'POST', body: { kind, company_id: App.state.companyId, items: picked, title } });
           toast(`入库完成：新增 ${r.inserted} 张${r.receipts_added ? `，含回款记录 ${r.receipts_added} 笔` : ''}${r.skipped ? `，跳过重复 ${r.skipped} 张` : ''}${(r.errors && r.errors.length) ? `，失败 ${r.errors.length} 张` : ''}`, 'ok');
           if (r.errors && r.errors.length) {
             console.warn('发票入库失败项', r.errors);
