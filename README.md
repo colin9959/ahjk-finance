@@ -5,7 +5,7 @@
 镜像由 GitHub Actions 自动构建并发布：
 
 - `ghcr.io/colin9959/ahjk-finance:latest`（最新版）
-- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `1.4.0`，对应每次发布）
+- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `1.4.1`，对应每次发布）
 
 每个版本的更新内容见 [Releases](https://github.com/colin9959/ahjk-finance/releases) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
@@ -110,11 +110,15 @@ sudo docker compose pull
 sudo docker compose up -d
 ```
 
-想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `1.4.0`）。
+想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `1.4.1`）。
 
 ## 版本更新记录
 
-每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v1.4.0** 的更新要点：
+每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v1.4.1** 的更新要点：
+
+- **修复 Docker 镜像打包**：v1.4.0 镜像漏打 `routes_bidding.py`、`routes_records.py` 导致容器启动报错重启，v1.4.1 已修正 Dockerfile 打包清单，功能与 v1.4.0 相同。
+
+v1.4.0 更新要点：
 
 1. **流水表导入预览改类型**：导入银行流水 / 导入已有流水表时，预览表格的「类型」列可直接下拉修改费用类型，确认导入按所选类型入库（未修改的沿用自动推断结果）。
 2. **业务部新增 13 招投标一览表**：按《招投标一览表》原表格式导入与导出 Excel，支持按区域、业主单位、投标单位、中标单位筛选及关键字搜索；13 招投标一览表、14 合作项目结算，综合部顺延为 15 仓管台账、16 证书统计。
