@@ -769,6 +769,191 @@ def api_biz_payment_delete(rid):
 
 
 # ===========================================================================
+# 从流水搜索添加（回款信息 / 支付明细，v2.1.2；保留原有手动录入）
+# ===========================================================================
+
+_FLOW_KIND_CFG = {
+    "receipt": {"table": "biz_receipts", "col": "income", "label": "收入"},
+    "payment": {"table": "biz_payments", "col": "expense", "label": "支出"},
+}
+
+
+def _flow_link_maps(conn):
+    """流水 id → 结算项目标签（回款 / 支付两表分别统计，用于标记已添加过的流水）。"""
+    labels = {}
+    for r in conn.execute("SELECT id, project_code, project_name FROM biz_settlements").fetchall():
+        nm = clean_text(r["project_name"])
+        labels[int(r["id"])] = (clean_text(r["project_code"]) or "结算项目") + (f" · {nm}" if nm else "")
+    maps = {}
+    for table in ("biz_receipts", "biz_payments"):
+        m = {}
+        for r in conn.execute(
+            f"SELECT flow_id, settlement_id FROM {table} WHERE flow_id IS NOT NULL AND flow_id<>0"
+        ).fetchall():
+            fid = int(r["flow_id"] or 0)
+            if fid:
+                m[fid] = int(r["settlement_id"])
+        maps[table] = m
+    return maps, labels
+
+
+@bp.get("/api/biz/settlements/<int:sid>/flows/search")
+def api_biz_flows_search(sid):
+    """搜索流水（回款→收入流水 / 支付→支出流水），用于添加到合作项目结算。"""
+    kind = clean_text(request.args.get("kind") or "receipt").lower()
+    cfg = _FLOW_KIND_CFG.get(kind)
+    if not cfg:
+        raise ValueError("流水类型参数无效")
+    date_from = parse_date(request.args.get("date_from")) or ""
+    date_to = parse_date(request.args.get("date_to")) or ""
+    q = clean_text(request.args.get("q"))
+    scope = clean_text(request.args.get("scope") or "own")
+    min_amt = round(to_float(request.args.get("min_amount")), 2)
+    max_amt = round(to_float(request.args.get("max_amount")), 2)
+    col = cfg["col"]
+    table = cfg["table"]
+    with db_session() as conn:
+        st = _settlement_or_404(conn, sid)
+        cid = int(st["company_id"])
+        sql = (
+            "SELECT t.*, a.bank_name, a.account_name, c.name AS company_name FROM transactions t "
+            "JOIN bank_accounts a ON a.id=t.account_id JOIN companies c ON c.id=t.company_id "
+            f"WHERE t.{col} > 0"
+        )
+        args = []
+        if scope == "all":
+            pass
+        elif scope.isdigit():
+            sql += " AND t.company_id=?"
+            args.append(int(scope))
+        else:
+            sql += " AND t.company_id=?"
+            args.append(cid)
+        if date_from:
+            sql += " AND t.date >= ?"
+            args.append(date_from)
+        if date_to:
+            sql += " AND t.date <= ?"
+            args.append(date_to)
+        if q:
+            like = f"%{q}%"
+            sql += " AND (t.counterparty LIKE ? OR t.detail LIKE ? OR t.type LIKE ?)"
+            args.extend([like, like, like])
+        if min_amt > 0:
+            sql += f" AND t.{col} >= ?"
+            args.append(min_amt)
+        if max_amt > 0:
+            sql += f" AND t.{col} <= ?"
+            args.append(max_amt)
+        sql += " ORDER BY t.date DESC, t.id DESC LIMIT 300"
+        maps, labels = _flow_link_maps(conn)
+        link_map = maps.get(table, {})
+        rows = []
+        for r in conn.execute(sql, args).fetchall():
+            d = dict(r)
+            d["account_label"] = f"{d.get('bank_name') or ''} · {d.get('account_name') or ''}".strip(" ·")
+            d["is_cross_company"] = int(d["company_id"]) != cid
+            fid = int(d["id"])
+            other = link_map.get(fid)
+            d["linked_this"] = bool(other is not None and other == sid)
+            d["linked_other"] = bool(other is not None and other != sid)
+            d["linked_settlement"] = labels.get(other, "") if other is not None else ""
+            rows.append(d)
+    return jsonify(ok=True, kind=kind, flows=rows, count=len(rows))
+
+
+def _import_flows_to_settlement(conn, sid, kind, flow_ids):
+    """把勾选的流水写入回款（收入流水）或支付（支出流水）。同日同额同交易方且同一流水不重复添加。"""
+    cfg = _FLOW_KIND_CFG.get(kind)
+    if not cfg:
+        raise ValueError("流水类型参数无效")
+    table, col = cfg["table"], cfg["col"]
+    st = _settlement_or_404(conn, sid)
+    cid = int(st["company_id"])
+    ts = now_str()
+    added = skipped = 0
+    errors = []
+    seen = set()
+    for fid in flow_ids:
+        if fid in seen:
+            skipped += 1
+            continue
+        seen.add(fid)
+        flow = conn.execute(
+            "SELECT t.*, a.bank_name, a.account_name, c.name AS company_name FROM transactions t "
+            "LEFT JOIN bank_accounts a ON a.id=t.account_id LEFT JOIN companies c ON c.id=t.company_id WHERE t.id=?",
+            (fid,),
+        ).fetchone()
+        if not flow:
+            errors.append(f"流水 #{fid} 不存在")
+            continue
+        if int(flow["company_id"]) != cid:
+            errors.append(f"流水 {flow['date']}（{flow['counterparty']}）不属于当前结算项目所在公司")
+            continue
+        amt = _r2(flow[col])
+        if amt <= 0:
+            errors.append(f"流水 {flow['date']}（{flow['counterparty']}）不是{cfg['label']}流水")
+            continue
+        hit = conn.execute(f"SELECT settlement_id FROM {table} WHERE flow_id=? LIMIT 1", (fid,)).fetchone()
+        if hit:
+            if int(hit["settlement_id"]) == int(sid):
+                skipped += 1
+            else:
+                errors.append(f"流水 {flow['date']}（{flow['counterparty']}）已添加到其他结算项目，不能重复添加")
+            continue
+        date_s = parse_date(flow["date"]) or clean_text(flow["date"])
+        if not date_s:
+            errors.append(f"流水 #{fid} 日期无效")
+            continue
+        cp = clean_text(flow["counterparty"])
+        detail = clean_text(flow["detail"])
+        remark = (f"流水：{cp or '—'}" + (f" · {detail}" if detail else ""))[:200]
+        if kind == "receipt":
+            conn.execute(
+                "INSERT INTO biz_receipts(settlement_id, company_id, flow_id, date, amount, remark, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (sid, cid, fid, date_s, amt, remark, ts, ts),
+            )
+        else:
+            payee = (cp or "（未知收款方）")[:200]
+            conn.execute(
+                "INSERT INTO biz_payments(settlement_id, company_id, flow_id, date, payee, linked_supplier, amount, remark, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (sid, cid, fid, date_s, payee, "", amt, remark, ts, ts),
+            )
+        added += 1
+    return added, skipped, errors
+
+
+def _parse_flow_ids(data):
+    try:
+        ids = sorted({int(x) for x in (data.get("flow_ids") or []) if int(x) > 0})
+    except (TypeError, ValueError):
+        raise ValueError("流水编号无效")
+    if not ids:
+        raise ValueError("请先勾选要添加的流水")
+    return ids
+
+
+@bp.post("/api/biz/settlements/<int:sid>/receipts/from-flows")
+def api_biz_receipt_from_flows(sid):
+    data = body()
+    ids = _parse_flow_ids(data)
+    with db_session() as conn:
+        added, skipped, errors = _import_flows_to_settlement(conn, sid, "receipt", ids)
+    return jsonify(ok=True, added=added, skipped=skipped, errors=errors)
+
+
+@bp.post("/api/biz/settlements/<int:sid>/payments/from-flows")
+def api_biz_payment_from_flows(sid):
+    data = body()
+    ids = _parse_flow_ids(data)
+    with db_session() as conn:
+        added, skipped, errors = _import_flows_to_settlement(conn, sid, "payment", ids)
+    return jsonify(ok=True, added=added, skipped=skipped, errors=errors)
+
+
+# ===========================================================================
 # 收费情况明细
 # ===========================================================================
 

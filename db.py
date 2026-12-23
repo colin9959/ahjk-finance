@@ -342,11 +342,12 @@ CREATE TABLE IF NOT EXISTS biz_invoices (
 );
 CREATE INDEX IF NOT EXISTS idx_biz_invoices_st ON biz_invoices(settlement_id);
 
--- 合作项目结算 · 回款信息（手动录入）
+-- 合作项目结算 · 回款信息（手动录入 / v2.1.2 起可从流水搜索添加，flow_id 非空表示来源于该流水）
 CREATE TABLE IF NOT EXISTS biz_receipts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     settlement_id INTEGER NOT NULL REFERENCES biz_settlements(id) ON DELETE CASCADE,
     company_id INTEGER NOT NULL,
+    flow_id INTEGER,
     date TEXT NOT NULL DEFAULT '',
     amount REAL NOT NULL DEFAULT 0,
     remark TEXT NOT NULL DEFAULT '',
@@ -377,11 +378,12 @@ CREATE TABLE IF NOT EXISTS biz_cost_invoices (
 );
 CREATE INDEX IF NOT EXISTS idx_biz_cost_st ON biz_cost_invoices(settlement_id);
 
--- 合作项目结算 · 支付明细（发票剩余金额 / 库存金额按规则实时计算）
+-- 合作项目结算 · 支付明细（发票剩余金额 / 库存金额按规则实时计算；flow_id 非空表示来源于该支出流水）
 CREATE TABLE IF NOT EXISTS biz_payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     settlement_id INTEGER NOT NULL REFERENCES biz_settlements(id) ON DELETE CASCADE,
     company_id INTEGER NOT NULL,
+    flow_id INTEGER,
     date TEXT NOT NULL DEFAULT '',
     payee TEXT NOT NULL DEFAULT '',
     linked_supplier TEXT NOT NULL DEFAULT '',
@@ -1090,6 +1092,14 @@ def migrate_totp_secrets_v200(conn: sqlite3.Connection):
             )
 
 
+def migrate_business_flow_links_v212(conn: sqlite3.Connection):
+    """v2.1.2：合作项目结算回款信息 / 支付明细支持从流水搜索添加，记录来源流水 flow_id（旧库自动补列）。"""
+    for t in ("biz_receipts", "biz_payments"):
+        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({t})").fetchall()}
+        if cols and "flow_id" not in cols:
+            conn.execute(f"ALTER TABLE {t} ADD COLUMN flow_id INTEGER")
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
@@ -1103,6 +1113,7 @@ def init_schema(conn: sqlite3.Connection):
     migrate_collection_v142(conn)
     migrate_flow_ignore_fp_v143(conn)
     migrate_totp_secrets_v200(conn)
+    migrate_business_flow_links_v212(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

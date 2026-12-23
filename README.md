@@ -5,7 +5,7 @@
 镜像由 GitHub Actions 自动构建并发布：
 
 - `ghcr.io/colin9959/ahjk-finance:latest`（最新版）
-- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `2.1.1`，对应每次发布）
+- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `2.1.2`，对应每次发布）
 
 每个版本的更新内容见 [Releases](https://github.com/colin9959/ahjk-finance/releases) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
@@ -118,11 +118,17 @@ sudo docker compose pull
 sudo docker compose up -d
 ```
 
-想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `2.1.1`）。从 v1.4.x 升级到 v2.0.0 前请先备份 `data/`；升级后旧版镜像无法打开加密库，回滚需用 `data/backup/finance_pre_encrypt_*.db` 换回主库并删除 `-wal` / `-shm` 后再启动旧版镜像。v2.0.x → v2.1.0 升级前请备份整个 `data/`（含 `附件/`）；v2.1.0 起附件为密文，回滚旧版镜像需同时恢复升级前的 `附件/` 备份并删除 `.attach_key`。
+想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `2.1.2`）。从 v1.4.x 升级到 v2.0.0 前请先备份 `data/`；升级后旧版镜像无法打开加密库，回滚需用 `data/backup/finance_pre_encrypt_*.db` 换回主库并删除 `-wal` / `-shm` 后再启动旧版镜像。v2.0.x → v2.1.0 升级前请备份整个 `data/`（含 `附件/`）；v2.1.0 起附件为密文，回滚旧版镜像需同时恢复升级前的 `附件/` 备份并删除 `.attach_key`。
 
 ## 版本更新记录
 
-每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v2.1.1** 的更新要点：
+每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v2.1.2** 的更新要点：
+
+1. **合作项目结算 · 回款信息由流水搜索添加**：回款信息卡片新增「搜索流水添加」，可按日期 / 账户范围 / 关键字 / 金额区间搜索收入流水，勾选后自动写入回款（到账时间 = 流水日期、金额 = 收入金额，备注记录交易方与明细），保留原手动录入。
+2. **合作项目结算 · 支付明细由流水搜索添加**：支付明细卡片新增「搜索流水添加」，搜索支出流水，勾选后自动写入支付（支付时间 = 流水日期、收款公司 = 交易方、金额 = 支出金额），保留原手动录入并可继续编辑补充关联成本票销售单位。
+3. **防重复与来源记录**：回款 / 支付表新增 `flow_id`（旧库自动补列），同一流水不重复添加；弹窗标注「已添加至本项目 / 其他结算项目」；关联成本票、发票剩余金额、库存金额口径不变。
+
+v2.1.1 更新要点：
 
 1. **修复反向代理后登录 IP 记不到真实地址**：waitress 3.x 默认会清除 `X-Forwarded-*` 请求头，导致 `ProxyFix` 拿不到反代传入的 `X-Forwarded-For`；现在 `FINANCE_TRUST_PROXY=1` 时不再清除（设了 `FINANCE_TRUSTED_PROXY` 则只信任该来源 IP 的转发头，伪造无效）。
 2. **新增 `FINANCE_TRUSTED_PROXY`**（可选）：反代/网关来源 IP；lucky 需在对应子规则开启「追加客户端 IP 到指定 Header」，Key 填 `X-Forwarded-For`（应用不认 `X-Real-IP`）。
