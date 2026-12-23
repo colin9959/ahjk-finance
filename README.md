@@ -5,7 +5,7 @@
 镜像由 GitHub Actions 自动构建并发布：
 
 - `ghcr.io/colin9959/ahjk-finance:latest`（最新版）
-- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `2.1.3`，对应每次发布）
+- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `2.1.4`，对应每次发布）
 
 每个版本的更新内容见 [Releases](https://github.com/colin9959/ahjk-finance/releases) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
@@ -118,11 +118,15 @@ sudo docker compose pull
 sudo docker compose up -d
 ```
 
-想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `2.1.3`）。从 v1.4.x 升级到 v2.0.0 前请先备份 `data/`；升级后旧版镜像无法打开加密库，回滚需用 `data/backup/finance_pre_encrypt_*.db` 换回主库并删除 `-wal` / `-shm` 后再启动旧版镜像。v2.0.x → v2.1.0 升级前请备份整个 `data/`（含 `附件/`）；v2.1.0 起附件为密文，回滚旧版镜像需同时恢复升级前的 `附件/` 备份并删除 `.attach_key`。
+想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `2.1.4`）。从 v1.4.x 升级到 v2.0.0 前请先备份 `data/`；升级后旧版镜像无法打开加密库，回滚需用 `data/backup/finance_pre_encrypt_*.db` 换回主库并删除 `-wal` / `-shm` 后再启动旧版镜像。v2.0.x → v2.1.0 升级前请备份整个 `data/`（含 `附件/`）；v2.1.0 起附件为密文，回滚旧版镜像需同时恢复升级前的 `附件/` 备份并删除 `.attach_key`。
 
 ## 版本更新记录
 
-每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v2.1.3** 的更新要点：
+每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v2.1.4** 的更新要点：
+
+1. **修正 Bark 推送提前占用当天名额**：没有用户开启「每日待办摘要」、没有管理员开启「证件到期提醒」时，不再记录当天已执行、也不提前消耗证件档位；管理员当天配置好设备 Key 后最迟 30 秒内即可收到当天补发的证件到期提醒与待办摘要（同一证件同一档位仍只提醒一次）。
+
+v2.1.3 更新要点：
 
 1. **Bark 推送（iPhone 通知）**：各用户在账号菜单 →「消息推送（Bark）」自行填写设备 Key（可直接粘贴完整推送地址，自动识别），只接收与自己有关的通知；支持审批提醒（新待审批 / 审批通过 / 退回 / 待办理 / 办理完成）、每日待办摘要（可按管理员设置的时间推送）。
 2. **管理员通知**：连续登录失败（同一账号 15 分钟内 5 次）、备份结果（成功 / 部分成功 / 失败）、证件到期（到期前 90 / 30 / 7 天及已过期各提醒一次）、系统升级前后提示（升级前 `python app.py --bark-upgrade-note pre 版本号`，升级后首次启动自动提示）。

@@ -626,10 +626,20 @@ def _collect_certs(conn, today):
 
 
 def _run_cert_check(today_str):
-    """检查证件到期（90 / 30 / 7 天与已过期各提醒一次，按证件 + 有效期 + 档位去重），返回本次新提醒数量。"""
+    """检查证件到期（90 / 30 / 7 天与已过期各提醒一次，按证件 + 有效期 + 档位去重）。
+
+    返回本次新提醒数量；当前没有任何管理员开启「证件到期提醒」时返回 None（不消费状态，
+    待有人开启后当天即可补发）。
+    """
     today = _parse_ymd(today_str) or date.today()
     fresh = []
     with db_session() as conn:
+        admins = conn.execute(
+            "SELECT u.id, b.events FROM users u JOIN user_bark b ON b.user_id=u.id "
+            "WHERE b.enabled=1 AND u.role='admin'"
+        ).fetchall()
+        if not any("cert" in _split_events(a["events"]) for a in admins):
+            return None
         items, bases = _collect_certs(conn, today)
         state = _load_json_meta(conn, "bark_cert_state", {})
         new_state = {k: v for k, v in state.items() if any(k.startswith(b + ":") for b in bases)}
@@ -665,7 +675,11 @@ def _run_cert_check(today_str):
 
 
 def _run_daily_summary(today_str):
-    """给已开启「每日待办摘要」的用户各推一条本人待办汇总（口径同首页待办 todos_for_home）；无待办不推送。"""
+    """给已开启「每日待办摘要」的用户各推一条本人待办汇总（口径同首页待办 todos_for_home）；无待办不推送。
+
+    返回实际推送人数；当前没有启用推送且勾选「每日待办摘要」的用户时返回 None（不占当天名额，
+    待有人开启后当天即可补发）。
+    """
     try:
         from routes_approval import todos_for_home
     except Exception:  # noqa: BLE001
@@ -676,6 +690,8 @@ def _run_daily_summary(today_str):
             "SELECT u.*, b.events AS bark_events FROM users u JOIN user_bark b ON b.user_id=u.id "
             "WHERE b.enabled=1"
         ).fetchall()
+        if not any("summary" in _split_events(u["bark_events"]) for u in users):
+            return None
         companies = conn.execute("SELECT id, name FROM companies ORDER BY id").fetchall()
     for u in users:
         try:
@@ -731,17 +747,23 @@ def _tick(now=None):
     with db_session() as conn:
         cfg = load_global(conn)
         if cfg.get("summary_time") and hhmm >= cfg["summary_time"] and cfg.get("last_summary_date") != today:
-            cfg["last_summary_date"] = today
             do_summary = True
         if cfg.get("cert_time") and hhmm >= cfg["cert_time"] and cfg.get("last_cert_date") != today:
-            cfg["last_cert_date"] = today
             do_cert = True
-        if do_summary or do_cert:
-            write_global(conn, cfg)
+    changed = False
     if do_summary:
-        _run_daily_summary(today)
+        res = _run_daily_summary(today)
+        if res is not None:
+            cfg["last_summary_date"] = today
+            changed = True
     if do_cert:
-        _run_cert_check(today)
+        res = _run_cert_check(today)
+        if res is not None:
+            cfg["last_cert_date"] = today
+            changed = True
+    if changed:
+        with db_session() as conn:
+            write_global(conn, cfg)
     return {"summary": do_summary, "cert": do_cert}
 
 
