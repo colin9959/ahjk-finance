@@ -14,6 +14,11 @@
 3. 会话签名密钥：移出数据库，独立文件 ``.session_key``（或 ``FINANCE_SESSION_SECRET``）。
 4. 明文库自动迁移：检测 SQLite 明文文件头 → ``sqlcipher_export`` 导出到加密临时库 → 完整性/行数校验
    → 原明文库留存到 ``backup/finance_pre_encrypt_*.db`` → 原子替换主库。
+5. 附件加密（v2.1.0）：``附件/`` 下的证书 / 合同 / 审批附件按文件 AES-256-GCM 加密（密文带
+   ``AHJKATT1`` 魔数头），独立附件密钥 ``.attach_key``（或 ``FINANCE_ATTACH_KEY`` /
+   ``FINANCE_ATTACH_KEY_FILE``）；升级后首次启动自动把遗留明文附件加密（幂等，原明文不留存），
+   附件密钥缺失且已有加密附件时拒绝启动（不生成新密钥）。公司图标目录 ``附件/brand`` 保持明文
+   （登录页公开显示，不含敏感资料）。
 """
 import base64
 import json
@@ -34,6 +39,11 @@ ENC_PREFIX = "enc:v1:"
 KEY_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _SECRET_AAD = b"ahjk-secret-v1"
 _SECRET_SUBKEY_TAG = b"ahjk-secret-subkey-v1"
+# 附件加密（v2.1.0）：密文文件格式 = 8 字节魔数 + 12 字节随机 nonce + AES-256-GCM 密文（含 16 字节 tag）
+ATTACH_MAGIC = b"AHJKATT1"
+ATTACH_NONCE_LEN = 12
+_ATTACH_AAD = b"ahjk-attach-v1"
+ATTACH_BRAND_DIR = "brand"  # 附件/brand 为公司图标（登录页公开显示），保持明文不加密
 
 
 class CryptoError(RuntimeError):
@@ -54,6 +64,18 @@ class DbKeyMismatchError(DbKeyError):
 
 class MigrationError(CryptoError):
     pass
+
+
+class AttachKeyError(CryptoError):
+    pass
+
+
+class AttachKeyMissingError(AttachKeyError):
+    pass
+
+
+class AttachmentError(CryptoError):
+    """附件加解密失败（密钥不匹配或密文损坏）。"""
 
 
 # ---------------------------------------------------------------- 运行状态
@@ -441,6 +463,226 @@ def ensure_ready(db_path) -> dict:
     return info
 
 
+# ---------------------------------------------------------------- 附件加密（v2.1.0）
+_ACTIVE_ATTACH_KEY = ""
+
+
+def get_active_attach_key() -> str:
+    return _ACTIVE_ATTACH_KEY
+
+
+def attach_key_path(db_path) -> Path:
+    """附件密钥文件：FINANCE_ATTACH_KEY_FILE 优先，默认为数据库同目录 .attach_key（与 .dbkey 同级）。"""
+    env = (os.environ.get("FINANCE_ATTACH_KEY_FILE") or "").strip()
+    if env:
+        return Path(env).expanduser()
+    return Path(db_path).resolve().parent / ".attach_key"
+
+
+def generate_attach_key() -> str:
+    return secrets.token_hex(32)
+
+
+def _normalize_attach_key(raw) -> str:
+    s = str(raw or "").strip()
+    if not KEY_HEX_RE.match(s):
+        raise AttachKeyError("附件密钥格式无效：应为 64 位十六进制字符")
+    return s.lower()
+
+
+def _read_attach_key_file(path: Path) -> str:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as e:
+        raise AttachKeyError(f"无法读取附件密钥文件 {path}：{e}") from None
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    if not lines:
+        raise AttachKeyError(f"附件密钥文件 {path} 为空")
+    return _normalize_attach_key(lines[0])
+
+
+def _iter_attachment_files(root: Path):
+    """遍历附件目录下的业务附件文件（跳过 附件/brand 公司图标、隐藏文件与临时文件），按路径排序。"""
+    root = Path(root)
+    if not root.is_dir():
+        return
+    found = []
+    for p in root.rglob("*"):
+        try:
+            if not p.is_file():
+                continue
+            rel = p.relative_to(root)
+        except (OSError, ValueError):
+            continue
+        if rel.parts and rel.parts[0] == ATTACH_BRAND_DIR:
+            continue
+        if p.name.startswith(".") or p.name.endswith((".tmp", ".enc_tmp")):
+            continue
+        found.append(p)
+    for p in sorted(found, key=lambda x: str(x).lower()):
+        yield p
+
+
+def is_encrypted_attachment_file(path) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(ATTACH_MAGIC)) == ATTACH_MAGIC
+    except OSError:
+        return False
+
+
+def has_encrypted_attachments(attach_root) -> bool:
+    for p in _iter_attachment_files(attach_root):
+        if is_encrypted_attachment_file(p):
+            return True
+    return False
+
+
+def ensure_attachment_key(db_path, attach_root) -> dict:
+    """启动时确保附件密钥可用（并缓存到进程内）。
+
+    - 环境变量 FINANCE_ATTACH_KEY / 密钥文件（FINANCE_ATTACH_KEY_FILE 或 data/.attach_key）存在则读取；
+    - 都没有：附件目录里已有加密附件 → 抛 AttachKeyMissingError（绝不生成新密钥顶替，避免附件永久打不开）；
+      没有任何加密附件（全新安装 / 旧版明文附件待迁移）→ 生成 32 字节随机密钥写入 .attach_key（权限 600）。
+    """
+    global _ACTIVE_ATTACH_KEY
+    db_path = Path(db_path)
+    env_key = (os.environ.get("FINANCE_ATTACH_KEY") or "").strip()
+    if env_key:
+        key = _normalize_attach_key(env_key)
+        _ACTIVE_ATTACH_KEY = key
+        return {"key": key, "key_present": True, "source": "环境变量 FINANCE_ATTACH_KEY", "generated": False}
+    path = attach_key_path(db_path)
+    if path.exists():
+        key = _read_attach_key_file(path)
+        _ACTIVE_ATTACH_KEY = key
+        return {"key": key, "key_present": True, "source": f"文件 {path}", "generated": False}
+    if has_encrypted_attachments(attach_root):
+        raise AttachKeyMissingError(
+            "附件目录中存在已加密的附件，但找不到附件密钥：请恢复附件密钥文件 "
+            f"{path}（或设置环境变量 FINANCE_ATTACH_KEY）后再启动。为避免附件永久无法解密，"
+            "本次启动已中止，未对任何附件做改动。"
+        )
+    key = generate_attach_key()
+    try:
+        _write_private_file(path, key + "\n")
+    except OSError as e:
+        raise AttachKeyError(f"无法写入附件密钥文件 {path}：{e}") from None
+    _ACTIVE_ATTACH_KEY = key
+    return {"key": key, "key_present": True, "source": f"新生成 {path}", "generated": True}
+
+
+def get_attach_key() -> str:
+    """当前附件密钥（未初始化时按 DB_PATH 延迟解析/生成，保证调用方无需显式初始化）。"""
+    global _ACTIVE_ATTACH_KEY
+    if _ACTIVE_ATTACH_KEY:
+        return _ACTIVE_ATTACH_KEY
+    from db import DB_PATH  # 延迟导入，避免循环依赖
+
+    info = ensure_attachment_key(DB_PATH, Path(DB_PATH).resolve().parent / "附件")
+    return info["key"]
+
+
+def _attach_key_bytes(key_hex=None) -> bytes:
+    key = key_hex or get_attach_key()
+    if not KEY_HEX_RE.match(str(key or "")):
+        raise AttachKeyError("附件密钥格式无效：应为 64 位十六进制字符")
+    return bytes.fromhex(key)
+
+
+def encrypt_attachment_bytes(plain: bytes, key_hex=None) -> bytes:
+    """把附件明文加密为密文（魔数 + nonce + AES-256-GCM 密文）。"""
+    data = plain if isinstance(plain, (bytes, bytearray)) else bytes(plain or b"")
+    nonce = os.urandom(ATTACH_NONCE_LEN)
+    ct = AESGCM(_attach_key_bytes(key_hex)).encrypt(nonce, bytes(data), _ATTACH_AAD)
+    return ATTACH_MAGIC + nonce + ct
+
+
+def decrypt_attachment_bytes(blob: bytes, key_hex=None) -> bytes:
+    """解密附件密文；没有魔数头的旧明文附件原样返回（兼容未迁移文件）。"""
+    if not blob:
+        return b""
+    if blob[:len(ATTACH_MAGIC)] != ATTACH_MAGIC:
+        return bytes(blob)
+    body = bytes(blob[len(ATTACH_MAGIC):])
+    if len(body) < ATTACH_NONCE_LEN + 16:
+        raise AttachmentError("附件密文不完整或已损坏")
+    nonce, ct = body[:ATTACH_NONCE_LEN], body[ATTACH_NONCE_LEN:]
+    try:
+        return AESGCM(_attach_key_bytes(key_hex)).decrypt(nonce, ct, _ATTACH_AAD)
+    except AttachmentError:
+        raise
+    except Exception:
+        raise AttachmentError("附件解密失败（附件密钥不匹配或文件已损坏）") from None
+
+
+def write_encrypted_file(path, plain: bytes, key_hex=None):
+    """把明文内容加密后原子写入目标文件（先写 .enc_tmp 临时文件，再 os.replace 替换）。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blob = encrypt_attachment_bytes(plain, key_hex)
+    tmp = path.with_name(path.name + ".enc_tmp")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(blob)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+
+
+def read_decrypted_file(path, key_hex=None) -> bytes:
+    """读取附件文件并解密（旧明文附件原样返回）。"""
+    try:
+        blob = Path(path).read_bytes()
+    except OSError as e:
+        raise AttachmentError(f"附件文件读取失败：{e}") from None
+    return decrypt_attachment_bytes(blob, key_hex)
+
+
+def migrate_attachments_encrypt(attach_root, key_hex=None) -> dict:
+    """把附件目录里遗留的明文附件批量加密（幂等：已加密的跳过）。
+
+    逐文件处理：加密写入 .enc_tmp → 回读解密校验与原文一致 → os.replace 原子替换；
+    单个文件失败保持原样不动并记录到 failed，不影响其他文件。
+    返回 {"converted": 已加密数, "skipped": 已加密跳过数, "failed": [相对路径...]}。
+    """
+    root = Path(attach_root)
+    converted = skipped = 0
+    failed = []
+    if not root.is_dir():
+        return {"converted": 0, "skipped": 0, "failed": []}
+    for p in _iter_attachment_files(root):
+        tmp = p.with_name(p.name + ".enc_tmp")
+        try:
+            if is_encrypted_attachment_file(p):
+                skipped += 1
+                continue
+            plain = p.read_bytes()
+            enc = encrypt_attachment_bytes(plain, key_hex)
+            if decrypt_attachment_bytes(enc, key_hex) != plain:
+                raise AttachmentError("加密后回读校验不一致")
+            with open(tmp, "wb") as f:
+                f.write(enc)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+            converted += 1
+        except Exception:
+            failed.append(str(p.relative_to(root)).replace("\\", "/"))
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+    return {"converted": converted, "skipped": skipped, "failed": failed}
+
+
 # ---------------------------------------------------------------- rekey
 def rekey_database(db_path, old_key: str, new_key: str, backup_dir=None) -> Path:
     """换密钥：先做加密备份，再 PRAGMA rekey，最后用新密钥校验；返回备份路径。"""
@@ -495,3 +737,41 @@ def rekey_database(db_path, old_key: str, new_key: str, backup_dir=None) -> Path
     finally:
         chk.close()
     return bk
+
+
+def read_encrypted_totp_secrets(db_path, key_hex) -> dict:
+    """用旧密钥读出已加密的 TOTP 密钥明文（--rekey 换密钥后需用新密钥重新加密）。"""
+    conn = connect_encrypted(db_path, key_hex, timeout=30)
+    try:
+        out = {}
+        for r in conn.execute("SELECT id, totp_secret, totp_pending_secret FROM users").fetchall():
+            vals = (r[1] or "", r[2] or "")
+            if any(v.startswith(ENC_PREFIX) for v in vals):
+                try:
+                    out[int(r[0])] = tuple(
+                        decrypt_secret(v, key_hex) if v.startswith(ENC_PREFIX) else v for v in vals
+                    )
+                except ValueError as e:
+                    raise DbKeyError(f"无法解密用户 #{r[0]} 的 TOTP 密钥：{e}") from None
+        return out
+    finally:
+        conn.close()
+
+
+def rewrite_encrypted_totp_secrets(db_path, new_key, plain_map) -> int:
+    """换密钥后用新密钥重新加密 TOTP 密钥（plain_map 为 read_encrypted_totp_secrets 的返回值）。"""
+    if not plain_map:
+        return 0
+    conn = connect_encrypted(db_path, new_key, timeout=30)
+    try:
+        n = 0
+        for uid, (sec, pend) in plain_map.items():
+            conn.execute(
+                "UPDATE users SET totp_secret=?, totp_pending_secret=? WHERE id=?",
+                (encrypt_secret(sec, new_key), encrypt_secret(pend, new_key), uid),
+            )
+            n += 1
+        conn.commit()
+        return n
+    finally:
+        conn.close()

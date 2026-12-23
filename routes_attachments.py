@@ -12,6 +12,7 @@
 - 支持常见扫描件格式：JPG / PNG / WebP / BMP / GIF / TIF / PDF；单个文件 ≤ 30MB，每个记录最多 20 个附件。
 - 删除证书 / 项目时由对应路由调用 purge_owner_attachments 一并清理附件记录与文件。
 """
+import io
 import os
 import re
 import shutil
@@ -20,10 +21,36 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, request, send_file
 
+import crypto_store
 from db import DB_PATH, db_session, now_str
 from routes_auth import current_user_row
 
 bp = Blueprint("attachments", __name__)
+
+
+# ---- 附件加密（v2.1.0）：附件文件在磁盘上为 AES-256-GCM 密文（AHJKATT1 魔数头），
+#      上传时加密落盘、查看/下载时内存解密返回；读取时兼容尚未迁移的旧明文文件。
+def write_attachment_file(path: Path, data: bytes):
+    """把附件明文加密后原子写入磁盘（先写 .enc_tmp 再替换）。"""
+    crypto_store.write_encrypted_file(path, data)
+
+
+def read_attachment_file(path: Path) -> bytes:
+    """读取附件明文（自动解密；旧明文附件原样返回）。"""
+    try:
+        return crypto_store.read_decrypted_file(path)
+    except crypto_store.AttachmentError as e:
+        raise ValueError(str(e)) from None
+
+
+def send_attachment_response(path: Path, filename: str, mime: str, as_attachment: bool):
+    """发送解密后的附件内容（不回传密文）；禁止缓存，避免浏览器留存明文副本。"""
+    data = read_attachment_file(path)
+    resp = send_file(io.BytesIO(data), mimetype=mime, as_attachment=as_attachment,
+                     download_name=filename or path.name, conditional=False, max_age=0)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
 
 # 归属类型 → 附件类别
 OWNER_KIND = {
@@ -252,6 +279,12 @@ def _relocate_legacy_files(conn, owner_type, owner_id, rel_dir: str, folder: Pat
                 folder.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src), str(dst))
                 _prune_empty_dirs(src.parent, root)
+                # 旧版明文附件搬迁后立即加密（已加密的保持原样）
+                try:
+                    if not crypto_store.is_encrypted_attachment_file(dst):
+                        write_attachment_file(dst, dst.read_bytes())
+                except Exception:
+                    pass
             conn.execute("UPDATE attachments SET rel_path=?, stored_name=? WHERE id=?", (new_rel, stored, r["id"]))
         except OSError:
             continue
@@ -358,7 +391,7 @@ def api_attachment_upload():
             for orig, ext, data in staged:
                 stored = uuid.uuid4().hex + ext
                 target = folder / stored
-                target.write_bytes(data)
+                write_attachment_file(target, data)
                 written.append(target)
                 cur = conn.execute(
                     """INSERT INTO attachments(company_id, kind, owner_type, owner_id, orig_name, stored_name,
@@ -387,11 +420,7 @@ def api_attachment_view(aid):
     mime = d["mime"] or EXT_MIME.get(ext, "application/octet-stream")
     if mime not in EXT_MIME.values():
         mime = "application/octet-stream"
-    resp = send_file(str(path), mimetype=mime, as_attachment=False, download_name=d["orig_name"] or path.name,
-                     conditional=True, max_age=0)
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Cache-Control"] = "private, no-store"
-    return resp
+    return send_attachment_response(path, d["orig_name"] or path.name, mime, as_attachment=False)
 
 
 @bp.get("/api/attachments/<int:aid>/download")
@@ -402,11 +431,7 @@ def api_attachment_download(aid):
     mime = d["mime"] or EXT_MIME.get(ext, "application/octet-stream")
     if mime not in EXT_MIME.values():
         mime = "application/octet-stream"
-    resp = send_file(str(path), mimetype=mime, as_attachment=True, download_name=d["orig_name"] or path.name,
-                     conditional=True, max_age=0)
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Cache-Control"] = "private, no-store"
-    return resp
+    return send_attachment_response(path, d["orig_name"] or path.name, mime, as_attachment=True)
 
 
 @bp.delete("/api/attachments/<int:aid>")

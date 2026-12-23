@@ -4,11 +4,11 @@
   const { api, esc, fmtNum, toast, ico, qs, loadingHtml, emptyHtml, noticeHtml, openModal, formModal,
     doubleConfirmDelete, dropZoneHtml, bindDropZone, fieldVal, paginate, pagerHtml, bindPager, pagerReset } = App;
 
-  const FILTER_KEYS = ['region', 'owner_unit', 'bidder_unit', 'winner_unit'];
+  const FILTER_KEYS = ['date_from', 'date_to', 'region', 'owner_unit', 'bidder_unit', 'winner_unit'];
   const state = {
     rows: [],
     options: { regions: [], owner_units: [], bidder_units: [], winner_units: [] },
-    filters: { region: '', owner_unit: '', bidder_unit: '', winner_unit: '', q: '' },
+    filters: { date_from: '', date_to: '', region: '', owner_unit: '', bidder_unit: '', winner_unit: '', q: '' },
   };
   let seq = 0;
 
@@ -64,7 +64,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">业务部</span>招投标一览表</div>` +
-      `<div class="page-desc">按《招投标一览表》原版格式登记投标项目，支持按区域、业主单位、投标 / 中标单位筛选，支持导入原格式表格、导入招标公告（PDF / 粘贴正文 / 网址抓取）及按原表版式导出 Excel。是否参与选择“是”的项目，开标前 3 天临期、4–10 天临近会在首页概览提醒。</div></div>` +
+      `<div class="page-desc">按《招投标一览表》原版格式登记投标项目，支持按开标日期区间检索，按区域、业主单位、投标 / 中标单位模糊筛选，支持导入原格式表格、导入招标公告（PDF / 粘贴正文 / 网址抓取）及按当前筛选条件导出 Excel。是否参与选择“是”的项目，开标前 3 天临期、4–10 天临近会在首页概览提醒。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +
@@ -73,19 +73,22 @@
       (canAdd ? `<button class="btn primary" type="button" data-act="new">${ico('plus')}新增投标记录</button>` : '') +
       `</div></div>`;
 
-    const sel = (key, label, list) =>
-      `<div class="field"><label>${label}</label><select class="select" data-filter="${key}" style="min-width:132px;max-width:220px">` +
-      `<option value="">全部</option>` +
-      list.map((v) => `<option value="${esc(v)}" ${v === f[key] ? 'selected' : ''}>${esc(v)}</option>`).join('') +
-      `</select></div>`;
+    const fuzzy = (key, label, list) =>
+      `<div class="field"><label>${label}</label>` +
+      `<input class="input" data-filter="${key}" list="bid-dl-${key}" value="${esc(f[key] || '')}" placeholder="输入关键字模糊搜索" maxlength="60" autocomplete="off" style="width:146px">` +
+      `<datalist id="bid-dl-${key}">` +
+      (list || []).map((v) => `<option value="${esc(v)}"></option>`).join('') +
+      `</datalist></div>`;
 
     const toolbar =
       `<div class="toolbar">` +
-      sel('region', '区域', o.regions || []) +
-      sel('owner_unit', '业主单位', o.owner_units || []) +
-      sel('bidder_unit', '投标单位', o.bidder_units || []) +
-      sel('winner_unit', '中标单位', o.winner_units || []) +
-      `<div class="field"><label>关键字</label><input class="input" id="bid-q" value="${esc(f.q)}" placeholder="项目名称 / 单位 / 备注" maxlength="60" autocomplete="off" style="width:190px"></div>` +
+      `<div class="field"><label>开标日期</label><input class="input" type="date" id="bid-date-from" value="${esc(f.date_from || '')}" style="width:140px"></div>` +
+      `<div class="field"><label>至</label><input class="input" type="date" id="bid-date-to" value="${esc(f.date_to || '')}" style="width:140px"></div>` +
+      fuzzy('region', '区域', o.regions) +
+      fuzzy('owner_unit', '业主单位', o.owner_units) +
+      fuzzy('bidder_unit', '投标单位', o.bidder_units) +
+      fuzzy('winner_unit', '中标单位', o.winner_units) +
+      `<div class="field"><label>关键字</label><input class="input" id="bid-q" value="${esc(f.q)}" placeholder="项目名称 / 单位 / 备注" maxlength="60" autocomplete="off" style="width:180px"></div>` +
       `<button class="btn soft" type="button" data-act="query">${ico('search')}查询</button>` +
       `<button class="btn ghost" type="button" data-act="reset-filters">重置</button>` +
       `<span class="spacer"></span><span class="small muted">共 ${rows.length} 条投标记录</span>` +
@@ -138,24 +141,51 @@
     container.innerHTML = head + toolbar + `<div class="card">${tableHtml}</div>`;
 
     App.bindPager(container, 'bids-list', () => paint(container));
-    container.querySelectorAll('[data-filter]').forEach((el) => el.addEventListener('change', () => {
-      state.filters[el.dataset.filter] = el.value;
-      pagerReset('bids-list');
-      load(container, false);
-    }));
+    const reload = () => { pagerReset('bids-list'); load(container, false); };
+    const applyText = (key, val) => {
+      const v = (val || '').trim();
+      if (state.filters[key] === v) return false;
+      state.filters[key] = v;
+      reload();
+      return true;
+    };
+    container.querySelectorAll('[data-filter]').forEach((el) => {
+      const key = el.dataset.filter;
+      el.addEventListener('change', () => applyText(key, el.value));
+      el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        applyText(key, el.value);
+        el.blur();
+      });
+    });
+    const dateFromEl = container.querySelector('#bid-date-from');
+    const dateToEl = container.querySelector('#bid-date-to');
+    const applyDate = () => {
+      const df = dateFromEl.value || '';
+      const dt = dateToEl.value || '';
+      if (df && dt && df > dt) {
+        toast('开始日期不能晚于结束日期', 'err');
+        return;
+      }
+      if (state.filters.date_from === df && state.filters.date_to === dt) return;
+      state.filters.date_from = df;
+      state.filters.date_to = dt;
+      reload();
+    };
+    dateFromEl.addEventListener('change', applyDate);
+    dateToEl.addEventListener('change', applyDate);
     const qInput = container.querySelector('#bid-q');
     const doQuery = () => {
       state.filters.q = (qInput.value || '').trim();
-      pagerReset('bids-list');
-      load(container, false);
+      reload();
     };
     container.querySelector('[data-act="query"]').addEventListener('click', doQuery);
     qInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') doQuery(); });
     container.querySelector('[data-act="reset-filters"]').addEventListener('click', () => {
       FILTER_KEYS.forEach((k) => { state.filters[k] = ''; });
       state.filters.q = '';
-      pagerReset('bids-list');
-      load(container, false);
+      reload();
     });
     container.querySelector('[data-act="refresh"]').addEventListener('click', () => load(container, true));
     container.querySelector('[data-act="export"]').addEventListener('click', () => {

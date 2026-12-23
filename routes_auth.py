@@ -849,6 +849,40 @@ def auth_status():
     )
 
 
+# ---------------------------------------------------------------------------
+# v2.1.0：登录记录（成功 / 失败均记录；按用户名只保留最近 10 条，按登录时间倒序展示）
+# ---------------------------------------------------------------------------
+
+LOGIN_LOG_KEEP = 10        # 每个用户名保留的最近登录记录条数
+LOGIN_LOG_MAX_TOTAL = 500  # 全表上限（含不存在用户名的尝试），避免恶意尝试无限堆积
+
+
+def _client_ip() -> str:
+    """客户端 IP：直连取 remote_addr；反代场景下（FINANCE_TRUST_PROXY=1 启用 ProxyFix）已还原真实来源。"""
+    return (request.remote_addr or "").strip()[:64]
+
+
+def _login_log(conn, username, success: bool, reason: str = "", user_id=None):
+    """记录一次登录结果（成功 / 失败都记录），并裁剪到该用户名最近 10 条；记录失败不影响登录流程。"""
+    uname = (username or "").strip()[:64] or "(空)"
+    try:
+        conn.execute(
+            "INSERT INTO login_logs(user_id, username, success, reason, ip, created_at) VALUES (?,?,?,?,?,?)",
+            (user_id, uname, 1 if success else 0, (reason or "")[:60], _client_ip(), now_str()),
+        )
+        conn.execute(
+            "DELETE FROM login_logs WHERE username=? AND id NOT IN "
+            "(SELECT id FROM login_logs WHERE username=? ORDER BY created_at DESC, id DESC LIMIT ?)",
+            (uname, uname, LOGIN_LOG_KEEP),
+        )
+        conn.execute(
+            "DELETE FROM login_logs WHERE id NOT IN (SELECT id FROM login_logs ORDER BY id DESC LIMIT ?)",
+            (LOGIN_LOG_MAX_TOTAL,),
+        )
+    except Exception:
+        pass
+
+
 @bp.post("/api/auth/setup")
 def auth_setup():
     """初次使用：设置管理员账号（默认“安徽交科”，可修改）与密码，并同时设置公司名称、简称与图标（可选）；自动登录。"""
@@ -890,6 +924,7 @@ def auth_setup():
                 cfg["logo"] = _save_brand_logo_file(logo_staged[1], logo_staged[0])
             write_brand_config(conn, cfg)
         row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        _login_log(conn, row["username"], True, "初始化管理员", uid)
         user = _user_public(conn, row)
         brand_cfg = public_brand(read_brand_config(conn))
     if old_logo:
@@ -911,16 +946,22 @@ def auth_login():
         if not _users_exist(conn):
             return jsonify(ok=False, error="尚未设置管理员账号，请先完成初次设置", need_setup=True), 400
         row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-        if not row or not check_password_hash(row["password_hash"], password):
+        if not row:
+            _login_log(conn, username, False, "用户名不存在")
+            return jsonify(ok=False, error="用户名或密码错误"), 401
+        if not check_password_hash(row["password_hash"], password):
+            _login_log(conn, row["username"], False, "密码错误", row["id"])
             return jsonify(ok=False, error="用户名或密码错误"), 401
         if _totp_enabled(row):
             # 管理员已开启登录二次验证：密码校验通过后先进入“待验证”状态，不建立正式会话
+            # 登录记录在二次验证通过 / 失败时写入，避免同一次登录记两条
             session.clear()
             session["pending_2fa_uid"] = row["id"]
             session["pending_2fa_at"] = int(time.time())
             session.permanent = True
             return jsonify(ok=True, need_2fa=True, username=row["username"])
         user = _user_public(conn, row)
+        _login_log(conn, row["username"], True, "", row["id"])
     session.clear()
     session["uid"] = row["id"]
     session.permanent = True
@@ -951,9 +992,11 @@ def auth_login_2fa():
             used_recovery = _consume_recovery(conn, row, code)
             ok = used_recovery
         if not ok:
+            _login_log(conn, row["username"], False, "两步验证失败", row["id"])
             return jsonify(ok=False, error="验证码不正确或已过期，请核对手机验证器后重新输入", need_2fa=True), 401
         user = _user_public(conn, row)
         recovery_left = max(0, len(_recovery_hashes(row)) - 1) if used_recovery else None
+        _login_log(conn, row["username"], True, "两步验证（恢复码）" if used_recovery else "两步验证", row["id"])
     session.clear()
     session["uid"] = row["id"]
     session.permanent = True
@@ -1194,11 +1237,22 @@ def api_reset_request_dismiss(rid):
 def api_users():
     with db_session() as conn:
         rows = conn.execute("SELECT * FROM users ORDER BY CASE WHEN role='admin' THEN 0 ELSE 1 END, id").fetchall()
+        logs_by_user = {}
+        for r in conn.execute(
+            "SELECT user_id, username, success, reason, ip, created_at FROM login_logs ORDER BY created_at DESC, id DESC"
+        ).fetchall():
+            logs_by_user.setdefault(r["username"], []).append({
+                "success": bool(r["success"]),
+                "reason": r["reason"] or "",
+                "ip": r["ip"] or "",
+                "created_at": r["created_at"] or "",
+            })
         users = []
         for r in rows:
             u = _user_public(conn, r)
             u["created_at"] = r["created_at"]
             u["updated_at"] = r["updated_at"]
+            u["login_logs"] = logs_by_user.get(r["username"], [])[:LOGIN_LOG_KEEP]
             users.append(u)
         pending = conn.execute(
             "SELECT * FROM password_reset_requests WHERE status='pending' ORDER BY id DESC"
@@ -1298,6 +1352,7 @@ def api_user_delete(uid):
         conn.execute("DELETE FROM user_permissions WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM user_departments WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM password_reset_requests WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM login_logs WHERE user_id=? OR username=?", (uid, row["username"]))
         conn.execute("DELETE FROM users WHERE id=?", (uid,))
     return jsonify(ok=True)
 
@@ -1324,6 +1379,7 @@ def reset_admin_password():
         conn.execute("DELETE FROM user_permissions")
         conn.execute("DELETE FROM user_departments")
         conn.execute("DELETE FROM password_reset_requests")
+        conn.execute("DELETE FROM login_logs")
         conn.execute("DELETE FROM users")
     return True
 

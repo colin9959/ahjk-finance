@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """业务部：招投标一览表（字段对应《招投标一览表.xlsx》投标信息汇总表）。
 
-支持：列表查询（区域 / 业主单位 / 投标单位 / 中标单位 / 关键字筛选）、新增、修改、删除、
-按原表格式导入预览与提交、导入招标公告（PDF / 粘贴正文 / 网址抓取，规则识别，多标段拆行）、按原表版式导出 Excel。
+支持：列表查询（开标日期区间 / 区域 / 业主单位 / 投标单位 / 中标单位模糊筛选 / 关键字）、新增、修改、删除、
+按原表格式导入预览与提交、导入招标公告（PDF / 粘贴正文 / 网址抓取，规则识别，多标段拆行）、按原表版式导出 Excel（跟随筛选条件）。
 """
 import ipaddress
 import re
@@ -143,25 +143,36 @@ def _bid_options(conn, cid: int):
     }
 
 
+def _bid_date_bound(v, label: str) -> str:
+    s = clean_text(v)
+    if not s:
+        return ""
+    d = parse_date(s)
+    if not d:
+        raise ValueError(f"{label}格式无效，请使用 2024-01-31 形式")
+    return d
+
+
 def _bid_where(args, cid: int):
+    """筛选条件：开标日期区间（date_from/date_to，按 date 字段过滤）、
+    区域 / 业主单位 / 投标单位 / 中标单位（均按包含模糊匹配）、关键字。"""
     where = ["company_id=?"]
     params = [cid]
-    region = clean_text(args.get("region"))
-    if region:
-        where.append("region=?")
-        params.append(region)
-    owner = clean_text(args.get("owner_unit"))
-    if owner:
-        where.append("owner_unit=?")
-        params.append(owner)
-    bidder = clean_text(args.get("bidder_unit"))
-    if bidder:
-        where.append("bidder_unit LIKE ?")
-        params.append(f"%{bidder}%")
-    winner = clean_text(args.get("winner_unit"))
-    if winner:
-        where.append("winner_unit=?")
-        params.append(winner)
+    date_from = _bid_date_bound(args.get("date_from"), "开始日期")
+    date_to = _bid_date_bound(args.get("date_to"), "结束日期")
+    if date_from or date_to:
+        where.append("date<>''")
+        if date_from:
+            where.append("date>=?")
+            params.append(date_from)
+        if date_to:
+            where.append("date<=?")
+            params.append(date_to)
+    for key in ("region", "owner_unit", "bidder_unit", "winner_unit"):
+        val = clean_text(args.get(key))
+        if val:
+            where.append(f"{key} LIKE ?")
+            params.append(f"%{val}%")
     q = clean_text(args.get("q"))
     if q:
         like = f"%{q}%"

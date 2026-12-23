@@ -37,6 +37,8 @@ from routes_attachments import (
     _safe_seg,
     attach_root,
     remove_files,
+    send_attachment_response,
+    write_attachment_file,
 )
 from routes_auth import (
     DEPARTMENTS,
@@ -1158,7 +1160,7 @@ def api_approval_upload(aid):
                 ext = os.path.splitext(orig)[1].lower()[:12]
                 stored = uuid.uuid4().hex + ext
                 target = folder / stored
-                target.write_bytes(data)
+                write_attachment_file(target, data)
                 written.append(target)
                 mime = mimetypes.guess_type(orig)[0] or "application/octet-stream"
                 cur = conn.execute(
@@ -1245,11 +1247,7 @@ def api_approval_file_view(fid):
         d = dict(frow)
         path = _resolve_file_path(frow)
     mime = d["mime"] or mimetypes.guess_type(d["orig_name"] or "")[0] or "application/octet-stream"
-    resp = send_file(str(path), mimetype=mime, as_attachment=False, download_name=d["orig_name"] or path.name,
-                     conditional=True, max_age=0)
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Cache-Control"] = "private, no-store"
-    return resp
+    return send_attachment_response(path, d["orig_name"] or path.name, mime, as_attachment=False)
 
 
 @bp.get("/api/approvals/files/<int:fid>/download")
@@ -1260,11 +1258,7 @@ def api_approval_file_download(fid):
         d = dict(frow)
         path = _resolve_file_path(frow)
     mime = d["mime"] or mimetypes.guess_type(d["orig_name"] or "")[0] or "application/octet-stream"
-    resp = send_file(str(path), mimetype=mime, as_attachment=True, download_name=d["orig_name"] or path.name,
-                     conditional=True, max_age=0)
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Cache-Control"] = "private, no-store"
-    return resp
+    return send_attachment_response(path, d["orig_name"] or path.name, mime, as_attachment=True)
 
 
 @bp.delete("/api/approvals/files/<int:fid>")

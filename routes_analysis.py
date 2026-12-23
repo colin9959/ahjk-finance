@@ -889,12 +889,16 @@ def _project_effective(conn, cid, invs, flows):
 
 # 项目回款统计支持排序的列（project_code 按项目编码库规则排序，其余为数值列）
 COLLECTION_SORT_FIELDS = ("project_code", "contract_amount", "invoice_amount", "received_amount", "outstanding")
-# 不列入项目回款统计的项目编码（v1.4.5：AHJK001 不列入此表）
+# 不列入项目回款统计的项目编码：AHJK001；以及 C 开头（合作项目）整类不列入此表
 COLLECTION_EXCLUDED_CODES = ("AHJK001",)
+COLLECTION_EXCLUDED_PREFIXES = ("C",)
 
 
 def _collection_excluded(code) -> bool:
-    return (code or "").strip().upper() in COLLECTION_EXCLUDED_CODES
+    u = (code or "").strip().upper()
+    if not u:
+        return False
+    return u in COLLECTION_EXCLUDED_CODES or u.startswith(COLLECTION_EXCLUDED_PREFIXES)
 
 
 def _collection_sort(sort, order):
@@ -932,7 +936,7 @@ def _collection_data(conn, cid, date_from, date_to, q="", sort="", order=""):
             pdata[code] = {"code": code, "name": _project_label(conn, cid, code) or "（未命名项目）",
                            "library": False, "seq": 999999, "contract_amount": 0.0}
 
-    # v1.4.5：AHJK001 不列入项目回款统计（列表、汇总、各公司回款情况、未分配、导出均不含）
+    # v1.4.5 / v2.1.0：AHJK001 与 C 开头（合作项目）不列入项目回款统计（列表、汇总、各公司回款情况、未分配、导出均不含）
     for _code in [k for k in pdata.keys() if _collection_excluded(k)]:
         pdata.pop(_code, None)
 
@@ -974,14 +978,20 @@ def _collection_data(conn, cid, date_from, date_to, q="", sort="", order=""):
     included = set()
     for code, meta in pdata.items():
         st = stats[code]
+        contract_amt = _r2(meta.get("contract_amount") or 0)
+        invoice_rate = _pct(st["received_amount"], st["invoice_amount"])
         row = {
             "project_code": code, "project_name": meta["name"], "library": meta["library"],
-            "contract_amount": _r2(meta.get("contract_amount") or 0),
+            "contract_amount": contract_amt,
             "invoice_count": st["invoice_count"], "invoice_amount": st["invoice_amount"],
             "received_amount": st["received_amount"], "receipt_count": st["receipt_count"],
             "auto_amount": st["auto_amount"],
             "outstanding": _r2(st["invoice_amount"] - st["received_amount"]),
-            "collection_rate": _pct(st["received_amount"], st["invoice_amount"]),
+            # v2.1.0：回款率拆分为「合同金额回款率」（已收 ÷ 合同金额）与「发票金额回款率」（已收 ÷ 开票金额）；
+            # collection_rate 保留为发票金额回款率（兼容既有调用）
+            "contract_collection_rate": _pct(st["received_amount"], contract_amt),
+            "invoice_collection_rate": invoice_rate,
+            "collection_rate": invoice_rate,
         }
         if ql and ql not in code.lower() and ql not in (meta["name"] or "").lower():
             continue
@@ -1013,7 +1023,8 @@ def _collection_data(conn, cid, date_from, date_to, q="", sort="", order=""):
         if coid not in comp:
             comp[coid] = {"company_id": coid, "company_name": company_names.get(coid, ""),
                           "invoice_count": 0, "invoice_amount": 0.0, "received_amount": 0.0,
-                          "receipt_count": 0, "outstanding": 0.0, "collection_rate": 0.0}
+                          "receipt_count": 0, "outstanding": 0.0, "collection_rate": 0.0,
+                          "invoice_collection_rate": 0.0}
         return comp[coid]
 
     for inv in invs:
@@ -1045,19 +1056,24 @@ def _collection_data(conn, cid, date_from, date_to, q="", sort="", order=""):
     for ce in comp.values():
         ce["outstanding"] = _r2(ce["invoice_amount"] - ce["received_amount"])
         ce["collection_rate"] = _pct(ce["received_amount"], ce["invoice_amount"])
+        ce["invoice_collection_rate"] = ce["collection_rate"]
         companies.append(ce)
     companies.sort(key=lambda x: x["company_id"])
 
     inv_total = _r2(sum(x["invoice_amount"] for x in rows))
     recv_total = _r2(sum(x["received_amount"] for x in rows))
+    contract_total = _r2(sum(x.get("contract_amount") or 0 for x in rows))
     summary = {
         "project_count": len(rows),
-        "contract_amount": _r2(sum(x.get("contract_amount") or 0 for x in rows)),
+        "contract_amount": contract_total,
         "invoice_count": sum(x["invoice_count"] for x in rows),
         "invoice_amount": inv_total,
         "received_amount": recv_total,
         "auto_amount": _r2(sum(x["auto_amount"] for x in rows)),
         "outstanding": _r2(inv_total - recv_total),
+        # v2.1.0：整体回款率拆分为合同金额回款率 / 发票金额回款率；collection_rate 保留为发票金额回款率
+        "contract_collection_rate": _pct(recv_total, contract_total),
+        "invoice_collection_rate": _pct(recv_total, inv_total),
         "collection_rate": _pct(recv_total, inv_total),
         "unassigned_count": unassigned["invoice_count"],
         "unassigned_amount": unassigned["invoice_amount"],
@@ -1122,15 +1138,21 @@ def api_collection_detail():
             meta = data["pdata"].get(key) or {}
             name = meta.get("name") or _project_label(conn, cid, key)
         else:
+            meta = {}
             name = "未关联项目编码的销售发票"
         inv_amount = _r2(sum(float(i.get("amount") or 0) for i in invs))
         recv_amount = _r2(sum(float(x.get("amount") or 0) for x in flows))
         auto_amount = _r2(sum(float(x.get("amount") or 0) for x in flows if x.get("source") == "auto"))
+        contract_amt = _r2(meta.get("contract_amount") or 0) if key else 0.0
         summary = {
             "invoice_count": len(invs),
             "invoice_amount": inv_amount,
             "received_amount": recv_amount,
             "outstanding": _r2(inv_amount - recv_amount),
+            "contract_amount": contract_amt,
+            # v2.1.0：拆分合同金额回款率 / 发票金额回款率；collection_rate 保留为发票金额回款率
+            "contract_collection_rate": _pct(recv_amount, contract_amt),
+            "invoice_collection_rate": _pct(recv_amount, inv_amount),
             "collection_rate": _pct(recv_amount, inv_amount),
             "receipt_count": len(flows),
             "auto_amount": auto_amount,
@@ -1453,6 +1475,9 @@ def api_export_collections():
                 continue
             if date_to and inv["date"] > date_to:
                 continue
+            # 与项目回款统计口径一致：AHJK001 与 C 开头（合作项目）的发票不列入开票明细
+            if _collection_excluded(_proj_key(inv["project_code"])):
+                continue
             inv_rows.append([inv["date"], inv.get("company_name") or "", inv["invoice_no"], inv["invoice_kind"],
                              inv["buyer"], inv["project_code"], inv["project_name"], inv["amount"], inv["tax_amount"],
                              "有" if inv["has_contract"] else "无"])
@@ -1492,18 +1517,20 @@ def api_export_collections():
                                        "received_amount": un["received_amount"], "receipt_count": un["receipt_count"]}})
     period = period_label(date_from, date_to)
     sum_rows = [[p["project_code"], p["project_name"], p.get("contract_amount") or 0, p["invoice_count"], p["invoice_amount"], p["receipt_count"],
-                 p["received_amount"], p["outstanding"], p["collection_rate"], "项目编码库" if p["library"] else "历史发票"]
+                 p["received_amount"], p["outstanding"],
+                 (p.get("contract_collection_rate") or 0) if (p.get("contract_amount") or 0) > 0 else "",
+                 p.get("invoice_collection_rate", p["collection_rate"]), "项目编码库" if p["library"] else "历史发票"]
                 for p in data["projects"]]
     if include_un and (un["invoice_count"] or un["receipt_count"]):
         sum_rows.append(["（未分配）", "未分配项目", "", un["invoice_count"], un["invoice_amount"], un["receipt_count"],
                          un["received_amount"], _r2(un["invoice_amount"] - un["received_amount"]),
-                         _pct(un["received_amount"], un["invoice_amount"]), "未关联工程编号"])
+                         "", _pct(un["received_amount"], un["invoice_amount"]), "未关联工程编号"])
     summary_spec = {
         "title": "项目回款统计",
-        "headers": ["项目编码", "项目名称", "合同金额", "开票张数", "开票金额", "收款笔数", "已收款", "欠款金额", "回款率", "项目来源"],
-        "rows": sum_rows, "widths": [13, 38, 16, 10, 16, 10, 16, 15, 10, 14],
-        "money_cols": (2, 4, 6, 7), "pct_cols": (8,), "center_cols": (0, 3, 5, 9), "wrap_cols": (1,),
-        "subtitle": f"统计区间：{period}（不区分公司合并统计；开票按开票日期、收款按收款日期；已收款 = 购买方与流水交易方一致自动关联 + 手动关联流水 + 手工录入回款，回款按项目归属、不再对应到单张发票）",
+        "headers": ["项目编码", "项目名称", "合同金额", "开票张数", "开票金额", "收款笔数", "已收款", "欠款金额", "合同金额回款率", "发票金额回款率", "项目来源"],
+        "rows": sum_rows, "widths": [13, 32, 16, 10, 16, 10, 16, 15, 15, 15, 14],
+        "money_cols": (2, 4, 6, 7), "pct_cols": (8, 9), "center_cols": (0, 3, 5, 10), "wrap_cols": (1,),
+        "subtitle": f"统计区间：{period}（不区分公司合并统计；开票按开票日期、收款按收款日期；已收款 = 购买方与流水交易方一致自动关联 + 手动关联流水 + 手工录入回款，回款按项目归属、不再对应到单张发票；合同金额回款率 = 已收款 ÷ 合同金额，发票金额回款率 = 已收款 ÷ 开票金额；AHJK001 与 C 开头合作项目不列入）",
     }
     invoice_spec = {
         "title": "项目开票明细（销售发票）",

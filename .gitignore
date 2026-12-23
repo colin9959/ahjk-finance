@@ -9,6 +9,8 @@ backup/
 *.dbkey
 .dbkey
 .session_key
+.attach_key
+*.attach_key
 *.enc_tmp
 *.encrypted
 

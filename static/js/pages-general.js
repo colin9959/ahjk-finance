@@ -1293,7 +1293,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">系统管理</span>用户设置</div>` +
-      `<div class="page-desc">管理员可新增普通用户，设置所属部门（可多选）与职务，并分配可访问模块及权限级别（全部 / 只浏览 / 只新增不可删除）；未开通的模块在侧栏隐藏且接口拒绝访问，审批模块默认对所有登录用户开放。管理员创建账号或重置密码时设置的均为<b>初始密码</b>，用户首次登录后须重新设置。</div></div>` +
+      `<div class="page-desc">管理员可新增普通用户，设置所属部门（可多选）与职务，并分配可访问模块及权限级别（全部 / 只浏览 / 只新增不可删除）；未开通的模块在侧栏隐藏且接口拒绝访问，审批模块默认对所有登录用户开放。管理员创建账号或重置密码时设置的均为<b>初始密码</b>，用户首次登录后须重新设置。点击用户行的「登录记录」可查看该用户最近 10 次登录时间与 IP（成功、失败都记录，按登录时间倒序）。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-users-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn primary" type="button" data-users-act="new">${ico('plus')}新增普通用户</button>` +
@@ -1316,7 +1316,7 @@
       : '';
     const tableHtml =
       `<div class="table-wrap"><table class="tbl"><thead><tr>` +
-      `<th class="w-idx">序号</th><th>用户名</th><th>角色</th><th>部门 / 职务</th><th>可访问模块</th><th>创建时间</th><th>更新时间</th><th class="right">操作</th>` +
+      `<th class="w-idx">序号</th><th>用户名</th><th>角色</th><th>部门 / 职务</th><th>可访问模块</th><th>最近登录</th><th>创建时间</th><th>更新时间</th><th class="right">操作</th>` +
       `</tr></thead><tbody>` +
       users.map((u, i) => {
         const isAdmin = u.role === 'admin';
@@ -1335,6 +1335,11 @@
           ? `<div class="user-dept-badges">` + (u.departments || []).map((dp) => `<span class="badge blue">${esc(dp)}</span>`).join('') + `</div>`
           : `<span class="muted small">未设置部门</span>`;
         const titleText = u.title ? `<div class="small user-title">${esc(u.title)}</div>` : `<div class="small muted">未填写职务</div>`;
+        const lastLog = (u.login_logs || [])[0];
+        const lastLogHtml = lastLog
+          ? `<div class="small nowrap">${esc((lastLog.created_at || '').slice(0, 16))} <span class="badge ${lastLog.success ? 'green' : 'red'}">${lastLog.success ? '成功' : '失败'}</span></div>` +
+            `<div class="small muted mono nowrap">${esc(lastLog.ip || '—')}</div>`
+          : `<span class="muted small">暂无记录</span>`;
         return (
           `<tr>` +
           `<td class="num dim">${i + 1}</td>` +
@@ -1342,9 +1347,11 @@
           `<td><span class="badge ${isAdmin ? 'gold' : 'neutral'}">${isAdmin ? '管理员' : '普通用户'}</span></td>` +
           `<td>${deptChips}${titleText}</td>` +
           `<td>${chips}</td>` +
+          `<td>${lastLogHtml}</td>` +
           `<td class="small muted nowrap">${esc((u.created_at || '').slice(0, 16))}</td>` +
           `<td class="small muted nowrap">${esc((u.updated_at || '').slice(0, 16))}</td>` +
           `<td class="ops">` +
+          `<button class="btn link" type="button" data-user-logs="${u.id}">登录记录</button>` +
           (isAdmin
             ? `<button class="btn link" type="button" data-user-edit="${u.id}">编辑部门 / 职务</button><span class="small muted" style="margin-left:10px">密码在右上角修改</span>`
             : `<button class="btn link" type="button" data-user-edit="${u.id}">编辑用户</button><button class="btn link danger" type="button" data-user-del="${u.id}">删除</button>`) +
@@ -1376,6 +1383,10 @@
       const rec = users.find((x) => x.id === Number(b.dataset.userEdit));
       if (rec) openUserModal(container, rec);
     }));
+    container.querySelectorAll('[data-user-logs]').forEach((b) => b.addEventListener('click', () => {
+      const rec = users.find((x) => x.id === Number(b.dataset.userLogs));
+      if (rec) openLoginLogsModal(rec);
+    }));
     container.querySelectorAll('[data-user-del]').forEach((b) => b.addEventListener('click', () => {
       const rec = users.find((x) => x.id === Number(b.dataset.userDel));
       if (!rec) return;
@@ -1389,6 +1400,31 @@
         },
       });
     }));
+  }
+
+  function openLoginLogsModal(u) {
+    const logs = u.login_logs || [];
+    const body = logs.length
+      ? `<div class="table-wrap"><table class="tbl"><thead><tr>` +
+        `<th class="w-idx">序号</th><th>登录时间</th><th>结果</th><th>IP</th><th>说明</th>` +
+        `</tr></thead><tbody>` +
+        logs.map((l, i) =>
+          `<tr>` +
+          `<td class="num dim">${i + 1}</td>` +
+          `<td class="mono nowrap">${esc(l.created_at || '')}</td>` +
+          `<td class="nowrap"><span class="badge ${l.success ? 'green' : 'red'}">${l.success ? '成功' : '失败'}</span></td>` +
+          `<td class="mono nowrap">${esc(l.ip || '—')}</td>` +
+          `<td class="small muted">${esc(l.reason || '—')}</td>` +
+          `</tr>`
+        ).join('') +
+        `</tbody></table></div>`
+      : `<div class="hint" style="padding:14px 0">该用户暂无登录记录。</div>`;
+    openModal({
+      title: `登录记录 · ${esc(u.username)}`,
+      size: 'lg',
+      html: `<div class="hint" style="margin-bottom:10px">按登录时间倒序；成功与失败都记录，每个用户仅保留最近 10 条。</div>` + body,
+      foot: `<button class="btn primary" type="button" data-close>关闭</button>`,
+    });
   }
 
   function openUserModal(container, rec, opts) {

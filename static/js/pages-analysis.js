@@ -489,7 +489,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">07</span>项目回款统计</div>` +
-      `<div class="page-desc">按项目编码汇总全部公司的开票与回款（<b>不区分公司、合并统计</b>），顶部同时按销售公司分别显示开票、已收、未收、回款率。已收金额 = 购买方与流水交易方一致<b>自动关联</b> + <b>手动关联</b>流水 + <b>手工录入</b>回款，自动关联可取消；开票按开票日期、收款按收款日期落入统计区间。默认按项目编码升序（与项目编码库排列规则一致，<b>AHJK001 不列入</b>），表头可点击切换正序 / 倒序排序。</div></div>` +
+      `<div class="page-desc">按项目编码汇总全部公司的开票与回款（<b>不区分公司、合并统计</b>），顶部同时按销售公司分别显示开票、已收、未收、回款率。已收金额 = 购买方与流水交易方一致<b>自动关联</b> + <b>手动关联</b>流水 + <b>手工录入</b>回款，自动关联可取消；开票按开票日期、收款按收款日期落入统计区间。整体回款率分为<b>合同金额回款率</b>（已收 ÷ 合同金额）与<b>发票金额回款率</b>（已收 ÷ 开票金额）。默认按项目编码升序（与项目编码库排列规则一致，<b>AHJK001 与 C 开头合作项目不列入</b>），表头可点击切换正序 / 倒序排序。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button></div>` +
       `</div>` +
       `<div class="toolbar" id="cl-filters">` +
@@ -523,13 +523,17 @@
     const q = cl.filters.q;
     const pg = App.paginate('collections', rows);
 
+    const invRate = Number(s.invoice_collection_rate != null ? s.invoice_collection_rate : (s.collection_rate || 0));
+    const conRate = Number(s.contract_collection_rate || 0);
     let html =
       `<div class="stat-row">` +
       `<div class="stat-card"><div class="label">项目数量</div><div class="value">${s.project_count}<small> 个</small></div><div class="sub">当前筛选范围内的项目</div></div>` +
+      `<div class="stat-card"><div class="label">合同金额</div><div class="value"><small>¥</small>${fmtNum(s.contract_amount)}</div><div class="sub">项目编码库合同金额合计</div></div>` +
       `<div class="stat-card net"><div class="label">开票金额</div><div class="value"><small>¥</small>${fmtNum(s.invoice_amount)}</div><div class="sub">销售发票 ${s.invoice_count} 张</div></div>` +
-      `<div class="stat-card income"><div class="label">已收金额</div><div class="value"><small>¥</small>${fmtNum(s.received_amount)}</div><div class="sub">回款率 ${(Number(s.collection_rate || 0) * 100).toFixed(1)}%${s.auto_amount ? ` · 自动匹配 ¥${fmtNum(s.auto_amount)}` : ''}</div></div>` +
+      `<div class="stat-card income"><div class="label">已收金额</div><div class="value"><small>¥</small>${fmtNum(s.received_amount)}</div><div class="sub">${s.auto_amount ? `自动匹配 ¥${fmtNum(s.auto_amount)}` : '自动关联 + 手动关联 + 手工录入'}</div></div>` +
       `<div class="stat-card expense"><div class="label">未收金额</div><div class="value"><small>¥</small>${fmtNum(s.outstanding)}</div><div class="sub">开票金额 − 已收金额</div></div>` +
-      `<div class="stat-card balance"><div class="label">整体回款率</div><div class="value" style="font-size:19px">${progressHtml(s.collection_rate)}</div></div>` +
+      `<div class="stat-card balance"><div class="label">合同金额回款率</div><div class="value" style="font-size:19px">${progressHtml(conRate)}</div><div class="sub">已收金额 ÷ 合同金额</div></div>` +
+      `<div class="stat-card balance"><div class="label">发票金额回款率</div><div class="value" style="font-size:19px">${progressHtml(invRate)}</div><div class="sub">已收金额 ÷ 开票金额</div></div>` +
       `</div>`;
 
     const comps = d.companies || [];
@@ -544,7 +548,7 @@
           `<div><span class="k">开票金额</span><span class="v">¥${fmtNum(c.invoice_amount)}</span></div>` +
           `<div><span class="k">已收</span><span class="v income">¥${fmtNum(c.received_amount)}</span></div>` +
           `<div><span class="k">未收</span><span class="v ${c.outstanding > 0.005 ? 'expense' : ''}">¥${fmtNum(c.outstanding)}</span></div>` +
-          `<div><span class="k">回款率</span><span class="v">${(Number(c.collection_rate || 0) * 100).toFixed(1)}%</span></div>` +
+          `<div><span class="k">发票回款率</span><span class="v">${(Number(c.invoice_collection_rate != null ? c.invoice_collection_rate : (c.collection_rate || 0)) * 100).toFixed(1)}%</span></div>` +
           `</div></div>`
         ).join('') +
         `</div>`;
@@ -572,7 +576,7 @@
           `<td class="num">${r.receipt_count}</td>` +
           `<td class="num income">${fmtNum(r.received_amount)}</td>` +
           `<td class="num ${r.outstanding > 0.005 ? 'expense' : ''}">${fmtNum(r.outstanding)}</td>` +
-          `<td>${progressHtml(r.collection_rate)}</td>` +
+          `<td>${progressHtml(r.invoice_collection_rate != null ? r.invoice_collection_rate : r.collection_rate)}${r.library ? `<div class="small muted" style="margin-top:2px">合同 ${(Number(r.contract_collection_rate || 0) * 100).toFixed(1)}%</div>` : ''}</td>` +
           `<td class="ops"><button class="btn link" type="button" data-detail="${esc(r.project_code)}">明细</button></td>` +
           `</tr>`
         ).join('') +
@@ -680,7 +684,7 @@
           `<div><div class="k" style="font-size:12px;color:var(--faint)">开票金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#14231f">¥${fmtNum(s.invoice_amount)}</div><div class="small muted">${s.invoice_count || 0} 张发票（全部公司合并）</div></div>` +
           `<div><div class="k" style="font-size:12px;color:var(--faint)">已收金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#12756a">¥${fmtNum(s.received_amount)}</div><div class="small muted">按收款日期落入区间</div></div>` +
           `<div><div class="k" style="font-size:12px;color:var(--faint)">未收金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:${outstanding > 0.005 ? '#b5432f' : 'var(--faint)'}">¥${fmtNum(outstanding)}</div><div class="small muted">开票金额 − 已收金额</div></div>` +
-          `<div><div class="k" style="font-size:12px;color:var(--faint)">回款率</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#31443e">${(Number(s.collection_rate || 0) * 100).toFixed(2)}%</div><div class="small muted">${s.receipt_count || 0} 笔回款${Number(s.auto_amount || 0) > 0.005 ? ` · 自动匹配 ¥${fmtNum(s.auto_amount)}` : ''}</div></div>` +
+          `<div><div class="k" style="font-size:12px;color:var(--faint)">回款率</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#31443e">发票 ${(Number(s.invoice_collection_rate != null ? s.invoice_collection_rate : (s.collection_rate || 0)) * 100).toFixed(2)}%</div><div class="small muted">合同 ${Number(s.contract_amount || 0) > 0 ? `${(Number(s.contract_collection_rate || 0) * 100).toFixed(2)}%` : '—'} · ${s.receipt_count || 0} 笔回款${Number(s.auto_amount || 0) > 0.005 ? ` · 自动匹配 ¥${fmtNum(s.auto_amount)}` : ''}</div></div>` +
           `</div>` +
           `<div class="cl-detail-tip">已收金额 = 购买方与流水交易方一致<b>自动关联</b> + <b>手动关联</b>流水 + <b>手工录入</b>回款（按收款日期落入区间，不按发票金额封顶）；回款按<b>项目</b>归属、不区分公司合并统计。自动关联可“取消关联”后再手动关联。</div>`;
 

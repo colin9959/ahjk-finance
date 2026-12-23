@@ -661,6 +661,18 @@ CREATE TABLE IF NOT EXISTS password_reset_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_pw_reset_status ON password_reset_requests(status, id);
 
+-- v2.1.0：登录记录（成功 / 失败均记录；管理员在用户设置中查看，按用户名只保留最近 10 条）
+CREATE TABLE IF NOT EXISTS login_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT NOT NULL DEFAULT '',
+    success INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_logs_username ON login_logs(username, id);
+
 -- 各类型默认审批流程（管理员在「审批流程设置」中维护；发起时快照到 approval_steps）
 CREATE TABLE IF NOT EXISTS approval_workflows (
     kind TEXT PRIMARY KEY,

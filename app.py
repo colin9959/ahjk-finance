@@ -10,6 +10,7 @@ import sys
 import threading
 import traceback
 import webbrowser
+from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.exceptions import HTTPException
@@ -53,6 +54,24 @@ def ensure_runtime_db():
         conn.commit()
     finally:
         conn.close()
+    # v2.1.0：附件加密（证书 / 合同 / 审批附件）：确保附件密钥可用，并把遗留明文附件自动加密
+    attach_root = Path(DB_PATH).resolve().parent / "附件"
+    try:
+        ainfo = crypto_store.ensure_attachment_key(DB_PATH, attach_root)
+    except crypto_store.CryptoError as e:
+        print("=" * 56, file=sys.stderr, flush=True)
+        print("  启动失败：附件加密检查未通过", file=sys.stderr, flush=True)
+        print(f"  {e}", file=sys.stderr, flush=True)
+        print("=" * 56, file=sys.stderr, flush=True)
+        sys.exit(2)
+    ares = crypto_store.migrate_attachments_encrypt(attach_root)
+    if ainfo.get("generated"):
+        print(f"[crypto] 已生成附件密钥文件：{ainfo['source']}（请与 .dbkey 一起备份）", flush=True)
+    if ares["converted"] or ares["failed"]:
+        line = f"[crypto] 附件加密：本次加密遗留明文附件 {ares['converted']} 个（已加密跳过 {ares['skipped']} 个）"
+        if ares["failed"]:
+            line += f"；失败 {len(ares['failed'])} 个，已保留原文件、下次启动自动重试：{', '.join(ares['failed'][:5])}"
+        print(line, flush=True)
     app.secret_key = secret
     app.config.update(session_config())
     info = crypto_store.get_status()
@@ -92,7 +111,7 @@ app.register_blueprint(attachments_bp)
 app.register_blueprint(approval_bp)
 app.register_blueprint(records_bp)
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 
 
 @app.get("/")
@@ -239,12 +258,22 @@ def cmd_rekey():
         new_key = crypto_store.normalize_key(new_arg) if new_arg else crypto_store.generate_db_key()
         if new_key == old_key:
             raise crypto_store.DbKeyError("新密钥与当前密钥相同，无需更换")
+        plain_totp = crypto_store.read_encrypted_totp_secrets(DB_PATH, old_key)
         bk = crypto_store.rekey_database(DB_PATH, old_key, new_key)
         crypto_store.write_key_file(key_path, new_key)
         crypto_store.set_active_key(new_key)
+        n_totp = 0
+        try:
+            n_totp = crypto_store.rewrite_encrypted_totp_secrets(DB_PATH, new_key, plain_totp)
+        except Exception as e:  # noqa: BLE001
+            print(f"警告：数据库密钥已更换，但 TOTP 二次验证密钥重新加密失败：{e}", file=sys.stderr, flush=True)
+            print(f"  请用换密钥前备份 {bk} 与旧密钥恢复后重试。", file=sys.stderr, flush=True)
+            sys.exit(3)
         print("数据库密钥已更换成功。", flush=True)
         print(f"  旧密钥指纹：{crypto_store.key_fingerprint(old_key)}", flush=True)
         print(f"  新密钥指纹：{crypto_store.key_fingerprint(new_key)}", flush=True)
+        if n_totp:
+            print(f"  已用新密钥重新加密 TOTP 二次验证密钥 {n_totp} 条", flush=True)
         print(f"  换密钥前备份：{bk}（用旧密钥加密，请妥善保存）", flush=True)
         print(f"  新密钥已写入：{key_path}", flush=True)
         print("  如其它地方保存了旧密钥备份，请更新；升级/迁移时请携带该密钥文件。", flush=True)
