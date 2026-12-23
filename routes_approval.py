@@ -45,6 +45,7 @@ from routes_auth import (
     _user_departments,
     current_user_row,
 )
+import routes_bark as bark
 
 bp = Blueprint("approval", __name__)
 
@@ -897,6 +898,9 @@ def api_approval_create():
         _insert_steps(conn, aid, steps, 1)
         row = conn.execute("SELECT * FROM approvals WHERE id=?", (aid,)).fetchone()
         item = _serialize(conn, row, user, detail=True)
+    if steps and steps[0]["approver_id"] != user["id"]:
+        bark.notify_approval(steps[0]["approver_id"], "approve", KINDS[kind]["label"], no,
+                             applicant=user["username"], project=out["project_name"], amount=out["amount"])
     return jsonify(ok=True, id=aid, approval=item)
 
 
@@ -935,8 +939,12 @@ def api_approval_update(aid):
              json.dumps(out["data"], ensure_ascii=False), ts, aid),
         )
         conn.execute("UPDATE approval_steps SET status='pending', comment='', acted_at='' WHERE approval_id=?", (aid,))
+        first = conn.execute("SELECT * FROM approval_steps WHERE approval_id=? AND seq=1", (aid,)).fetchone()
         row = conn.execute("SELECT * FROM approvals WHERE id=?", (aid,)).fetchone()
         item = _serialize(conn, row, user, detail=True)
+    if first and first["approver_id"] != user["id"]:
+        bark.notify_approval(first["approver_id"], "resubmit", KINDS[row["kind"]]["label"], row["no"],
+                             applicant=user["username"], project=row["project_name"])
     return jsonify(ok=True, approval=item)
 
 
@@ -1011,6 +1019,19 @@ def api_approval_approve(aid):
         row = conn.execute("SELECT * FROM approvals WHERE id=?", (aid,)).fetchone()
         item = _serialize(conn, row, user, detail=True)
         status = row["status"]
+    label = KINDS[row["kind"]]["label"]
+    if nxt:
+        if nxt["approver_id"] != user["id"]:
+            bark.notify_approval(nxt["approver_id"], "next", label, row["no"],
+                                 applicant=row["applicant_name"], project=row["project_name"], amount=row["amount"])
+    else:
+        if row["applicant_id"] != user["id"]:
+            hint = "，请确认收货。" if row["kind"] == "purchase" else "，请等待财务办理。"
+            bark.notify_approval(row["applicant_id"], "approved", label, row["no"],
+                                 project=row["project_name"], amount=row["amount"], hint=hint)
+        if row["kind"] in FINANCE_KINDS:
+            bark.notify_finance_handlers(user["id"], label, row["no"], applicant=row["applicant_name"],
+                                         project=row["project_name"], amount=row["amount"])
     return jsonify(ok=True, status=status, approval=item)
 
 
@@ -1036,6 +1057,9 @@ def api_approval_reject(aid):
         conn.execute("UPDATE approvals SET status='rejected', updated_at=? WHERE id=?", (ts, aid))
         row = conn.execute("SELECT * FROM approvals WHERE id=?", (aid,)).fetchone()
         item = _serialize(conn, row, user, detail=True)
+    if row["applicant_id"] != user["id"]:
+        bark.notify_approval(row["applicant_id"], "rejected", KINDS[row["kind"]]["label"], row["no"],
+                             project=row["project_name"], comment=comment, actor=user["username"])
     return jsonify(ok=True, status="rejected", approval=item)
 
 
@@ -1054,8 +1078,14 @@ def api_approval_steps_update(aid):
         conn.execute("DELETE FROM approval_steps WHERE approval_id=? AND seq>=?", (aid, start))
         _insert_steps(conn, aid, steps, start)
         conn.execute("UPDATE approvals SET current_step=?, updated_at=? WHERE id=?", (start, now_str(), aid))
+        cur_step = conn.execute(
+            "SELECT * FROM approval_steps WHERE approval_id=? AND seq=?", (aid, start)
+        ).fetchone()
         row = conn.execute("SELECT * FROM approvals WHERE id=?", (aid,)).fetchone()
         item = _serialize(conn, row, user, detail=True)
+    if cur_step and cur_step["approver_id"] != user["id"]:
+        bark.notify_approval(cur_step["approver_id"], "adjust", KINDS[row["kind"]]["label"], row["no"],
+                             applicant=row["applicant_name"], project=row["project_name"], amount=row["amount"])
     return jsonify(ok=True, approval=item)
 
 
@@ -1190,6 +1220,9 @@ def api_approval_upload(aid):
         if rel_dir:
             _prune_empty_dirs(_dir_path(rel_dir), attach_root())
         raise
+    if new_status == "done" and row["applicant_id"] != user["id"]:
+        bark.notify_approval(row["applicant_id"], "done", KINDS[row["kind"]]["label"], row["no"],
+                             project=row["project_name"])
     return jsonify(ok=True, files=items, count=len(items), folder="附件/" + rel_dir, status=new_status,
                    need_confirm=bool(purchase_delivery))
 
@@ -1217,6 +1250,9 @@ def api_approval_confirm_receipt(aid):
         )
         row = conn.execute("SELECT * FROM approvals WHERE id=?", (aid,)).fetchone()
         item = _serialize(conn, row, user, detail=True)
+    if row["applicant_id"] != user["id"]:
+        bark.notify_approval(row["applicant_id"], "done", KINDS[row["kind"]]["label"], row["no"],
+                             project=row["project_name"])
     return jsonify(ok=True, status="done", approval=item)
 
 

@@ -228,6 +228,7 @@
         `<li><b>首页概览：</b>登录后默认显示部门卡片、待办与概览——财务部显示账户余额合计、保证金待退还金额与财务部待办事项；工程部显示待确认收货的采购事项；综合部显示证书数量与临期预警；另有「待我审批」待办列表。手机端网页登录后首页自动改为「待我审批」→「我的待办」→「主要提醒事项」→「全部功能」的顺序，方便手机办理审批。</li>` +
         `<li><b>管理员账号：</b>首次进入系统时可自定义管理员用户名（留空默认「安徽交科」）并设置密码；管理员可新增普通用户，设置所属部门（可多选）与职务，并勾选可访问的模块；审批模块默认对所有登录用户开放。</li>` +
         `<li><b>登录二次验证（管理员）：</b>管理员可在右上角账号菜单 →「登录二次验证」中开启 TOTP 动态验证码（用手机验证器 App 扫描二维码绑定），开启后管理员登录需在密码之后再输入 6 位动态码；同时生成一次性恢复码，请妥善保存，手机丢失时可用恢复码登录，也可用命令行 <code>--reset-password</code> 重置管理员密码并关闭二次验证。普通用户登录流程不变。</li>` +
+        `<li><b>消息推送（Bark · iPhone）：</b>在 iPhone 安装 Bark App，复制首页显示的推送地址；登录本系统后点右上角账号菜单 →「消息推送（Bark）」，粘贴设备 Key（可直接粘贴完整地址，自动识别）并勾选需要接收的通知，先点「发送测试推送」确认能收到，再点「保存设置」。每个用户只接收与自己有关的通知：审批提醒（待您审批、审批通过、被退回、待办理、办理完成）；管理员还可接收登录安全提醒（同一账号 15 分钟内连续登录失败 5 次）、备份结果、证件到期提醒（到期前 90 / 30 / 7 天及已过期各提醒一次）与系统升级前后提示；「每日待办摘要」按管理员设置的时间（默认 08:30）推送，仅推送本人当日待办，无待办不推送。自建 bark-server 可在弹窗内填写服务器地址。</li>` +
         `<li><b>普通用户密码：</b>管理员创建用户时设置的密码、以及管理员重置的密码均为<b>初始密码</b>，用户登录后需先重新设置登录密码才能使用系统；若忘记密码，可在登录页点击「忘记密码」提交申请，由管理员在「用户设置」中查看并重新设置新的初始密码，用户用新的登录密码登录后需再次设置新的登录密码。登录后也可在右上角账号菜单修改自己的登录密码。</li>` +
         `</ul>` +
         `<div class="mini-title"><span>常见问题</span><span class="line"></span></div>` +
@@ -1293,6 +1294,186 @@
     load();
   }
 
+  // ------------------------------------------------------------------ 消息推送（Bark · iPhone）
+  function openBark() {
+    const S = { cfg: null, err: '' };
+    const m = openModal({
+      title: '消息推送（Bark · iPhone）',
+      size: 'md',
+      html: loadingHtml('正在读取推送设置…'),
+      foot:
+        `<button class="btn" type="button" data-close>关闭</button>` +
+        `<button class="btn soft" type="button" data-act="test">${ico('send')}发送测试推送</button>` +
+        `<button class="btn primary" type="button" data-act="save">${ico('check')}保存设置</button>`,
+    });
+
+    function viewHtml() {
+      const c = S.cfg || {};
+      const catalog = c.events_catalog || [];
+      const on = new Set(c.events || []);
+      const dft = c.default_server || 'https://api.day.app';
+      return (
+        `<div class="notice info">${ico('send')}<div>在 iPhone 上安装 <b>Bark</b> App（App Store 搜索「Bark」），首页会显示一条专属推送地址（形如 <code>https://api.day.app/设备Key</code>）。把设备 Key 填到下方即可收到与本账号有关的待办与提醒，无需打开本系统；每个用户只接收自己的通知。</div></div>` +
+        `<div class="field"><label class="check-line"><input type="checkbox" id="bark-enabled" ${c.enabled !== false ? 'checked' : ''}> 启用消息推送（取消勾选后不再向我发送任何通知）</label></div>` +
+        `<div class="field"><label>Bark 设备 Key <span class="small muted">（可直接粘贴完整推送地址，保存 / 测试时自动识别）</span></label>` +
+        `<input class="input" id="bark-key" autocomplete="off" placeholder="在 Bark App 首页复制，例如 aBcDeFgHiJkLmNoPqRsTuV" value="${esc(c.device_key || '')}"></div>` +
+        `<div class="field"><label>Bark 服务器 <span class="small muted">（留空使用官方服务器；自建 bark-server 请填写其地址）</span></label>` +
+        `<input class="input" id="bark-server" autocomplete="off" placeholder="${esc(dft)}" value="${esc(c.server || '')}"></div>` +
+        `<div class="field"><label>接收哪些通知</label><div class="bark-events">` +
+        catalog.map((ev) =>
+          `<label class="check-line"><input type="checkbox" data-bark-event="${esc(ev.key)}" ${on.has(ev.key) ? 'checked' : ''}> <b>${esc(ev.label)}</b><span class="small muted">${esc(ev.desc)}</span></label>`
+        ).join('') +
+        `</div></div>` +
+        (c.is_admin
+          ? `<div class="mini-title"><span>管理员设置</span><span class="line"></span></div>` +
+            `<div class="bark-admin-row">` +
+            `<div class="field"><label>每日待办摘要时间</label><input class="input" id="bark-summary-time" type="time" value="${esc(c.summary_time || '08:30')}"></div>` +
+            `<div class="field"><label>证件到期检查时间</label><input class="input" id="bark-cert-time" type="time" value="${esc(c.cert_time || '09:00')}"></div>` +
+            `</div>` +
+            `<div class="small muted">每日摘要只推送给开启「每日待办摘要」且当日有待办的用户；证件到期提醒只推送给开启「证件到期提醒」的管理员（到期前 90 / 30 / 7 天及已过期各提醒一次）。管理员设置随下方「保存设置」一起保存。</div>` +
+            `<div id="bark-logs-box" class="bark-logs small muted">正在读取推送记录…</div>`
+          : '') +
+        `<div class="login-err${S.err ? ' show' : ''}" id="bark-err">${esc(S.err || '')}</div>` +
+        (c.last_push
+          ? `<div class="small muted" style="margin-top:8px">我的最近一次推送：${esc(c.last_push.created_at || '')}（${c.last_push.ok ? '成功' : '失败'}${c.last_push.ok ? '' : '：' + esc(c.last_push.detail || '')}）</div>`
+          : '')
+      );
+    }
+
+    function showErr() {
+      const el = m.el.querySelector('#bark-err');
+      if (el) {
+        el.textContent = S.err || '';
+        el.classList.toggle('show', !!S.err);
+      }
+    }
+
+    function readForm() {
+      const val = (sel) => {
+        const el = m.el.querySelector(sel);
+        return el ? el.value.trim() : '';
+      };
+      const enabledEl = m.el.querySelector('#bark-enabled');
+      const events = Array.from(m.el.querySelectorAll('[data-bark-event]'))
+        .filter((x) => x.checked)
+        .map((x) => x.dataset.barkEvent);
+      return {
+        enabled: enabledEl ? enabledEl.checked : true,
+        device_key: val('#bark-key'),
+        server: val('#bark-server'),
+        events,
+      };
+    }
+
+    function readTimes() {
+      const a = m.el.querySelector('#bark-summary-time');
+      const b = m.el.querySelector('#bark-cert-time');
+      return { summary_time: a ? a.value : '', cert_time: b ? b.value : '' };
+    }
+
+    async function loadLogs() {
+      const box = m.el.querySelector('#bark-logs-box');
+      if (!box) return;
+      try {
+        const r = await api('/api/bark/logs?limit=8');
+        const logs = r.logs || [];
+        if (!logs.length) {
+          box.innerHTML = '暂无推送记录';
+          return;
+        }
+        box.innerHTML =
+          `<div class="mini-title"><span>最近推送记录</span><span class="line"></span></div>` +
+          logs.map((l) =>
+            `<div class="bark-log-row"><span class="mono">${esc((l.created_at || '').slice(5, 16))}</span> ` +
+            `<b>${esc(l.username || '')}</b> · ${esc(l.title || l.event || '')} ` +
+            `<span class="${l.ok ? 'bark-ok' : 'bark-fail'}">${l.ok ? '成功' : '失败'}</span>` +
+            (l.ok ? '' : ` <span class="small muted">${esc(l.detail || '')}</span>`) +
+            `</div>`
+          ).join('');
+      } catch (e) {
+        box.innerHTML = '暂无推送记录';
+      }
+    }
+
+    function render() {
+      m.setBody(viewHtml());
+      if (S.cfg && S.cfg.is_admin) loadLogs();
+    }
+
+    async function load() {
+      try {
+        const r = await api('/api/me/bark');
+        S.cfg = r;
+        S.err = '';
+        render();
+      } catch (e) {
+        m.setBody(`<div class="notice danger">${ico('alert')}<div>${esc(e.message || '读取推送设置失败')}</div></div>`);
+      }
+    }
+
+    m.el.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const act = btn.dataset.act;
+      if (act === 'test') {
+        S.err = '';
+        const form = readForm();
+        if (!form.device_key) {
+          S.err = '请先填写 Bark 设备 Key';
+          showErr();
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const r = await api('/api/me/bark/test', { method: 'POST', body: { device_key: form.device_key, server: form.server } });
+          if (r.ok) {
+            S.err = '';
+            showErr();
+            toast(r.message || '测试推送已发送', 'ok');
+          } else {
+            S.err = r.message || '测试推送失败';
+            showErr();
+          }
+        } catch (err) {
+          S.err = err.message || '测试推送失败';
+          showErr();
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+      if (act === 'save') {
+        S.err = '';
+        const payload = readForm();
+        btn.disabled = true;
+        try {
+          const r = await api('/api/me/bark', { method: 'POST', body: payload });
+          if (S.cfg && S.cfg.is_admin) {
+            const times = readTimes();
+            if (times.summary_time && times.cert_time) {
+              const g = await api('/api/bark/global', { method: 'POST', body: times });
+              if (g && g.global_time) {
+                r.summary_time = g.global_time.summary_time;
+                r.cert_time = g.global_time.cert_time;
+              }
+            }
+          }
+          S.cfg = r;
+          render();
+          toast('推送设置已保存', 'ok');
+        } catch (err) {
+          S.err = err.message || '保存失败';
+          showErr();
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+    });
+
+    load();
+  }
+
   function bindAppChrome() {
     App.renderIcons(document.getElementById('app'));
     const sel = document.getElementById('company-select');
@@ -1312,6 +1493,8 @@
     pop.querySelector('#btn-backup').addEventListener('click', () => { pop.hidden = true; openBackup(); });
     const btn2fa = pop.querySelector('#btn-2fa');
     if (btn2fa) btn2fa.addEventListener('click', () => { pop.hidden = true; openTwofa(); });
+    const btnBark = pop.querySelector('#btn-bark');
+    if (btnBark) btnBark.addEventListener('click', () => { pop.hidden = true; openBark(); });
     pop.querySelector('#btn-change-pw').addEventListener('click', () => { pop.hidden = true; openChangePassword(); });
     pop.querySelector('#btn-logout').addEventListener('click', () => {
       pop.hidden = true;

@@ -625,6 +625,12 @@ def run_backup(trigger="auto"):
             "elapsed_ms": int((time.time() - started) * 1000),
         }
         new_cfg = _record_log(log)
+        try:
+            from routes_bark import notify_backup_result
+
+            notify_backup_result(status, msg, final.name, trigger)
+        except Exception:  # noqa: BLE001
+            pass
         return {
             "ok": True,
             "status": status,
@@ -654,6 +660,12 @@ def run_backup(trigger="auto"):
                 "message": msg,
                 "elapsed_ms": int((time.time() - started) * 1000),
             })
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from routes_bark import notify_backup_result
+
+            notify_backup_result("error", msg, "", trigger)
         except Exception:  # noqa: BLE001
             pass
         return {"ok": False, "status": "error", "message": msg}

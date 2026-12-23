@@ -28,7 +28,7 @@ COPY requirements.txt ./
 RUN pip install -i ${PIP_INDEX_URL} --trusted-host mirrors.aliyun.com -r requirements.txt
 
 # 只拷贝运行所需源码与前端资源（不包含演示数据脚本、可执行文件、数据库、备份）
-COPY app.py core.py crypto_store.py db.py exports.py parsers.py routes_analysis.py routes_approval.py routes_attachments.py routes_auth.py routes_backup.py routes_bidding.py routes_business.py routes_general.py routes_invoice.py routes_ledger.py routes_loans.py routes_records.py ./
+COPY app.py core.py crypto_store.py db.py exports.py parsers.py routes_analysis.py routes_approval.py routes_attachments.py routes_auth.py routes_backup.py routes_bark.py routes_bidding.py routes_business.py routes_general.py routes_invoice.py routes_ledger.py routes_loans.py routes_records.py ./
 COPY templates ./templates
 COPY static ./static
 

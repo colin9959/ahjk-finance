@@ -675,6 +675,28 @@ CREATE TABLE IF NOT EXISTS login_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_login_logs_username ON login_logs(username, id);
 
+-- v2.1.3：Bark 推送（iOS）——每用户自行填写设备 Key 与订阅事件；推送日志保留最近 200 条
+CREATE TABLE IF NOT EXISTS user_bark (
+    user_id INTEGER PRIMARY KEY,
+    server TEXT NOT NULL DEFAULT '',
+    device_key TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    events TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS bark_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT NOT NULL DEFAULT '',
+    event TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    ok INTEGER NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_bark_logs_created ON bark_logs(created_at, id);
+
 -- 各类型默认审批流程（管理员在「审批流程设置」中维护；发起时快照到 approval_steps）
 CREATE TABLE IF NOT EXISTS approval_workflows (
     kind TEXT PRIMARY KEY,

@@ -19,6 +19,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import crypto_store
 from db import DB_PATH, db_session, now_str
+import routes_bark as bark
 
 bp = Blueprint("auth", __name__)
 
@@ -634,6 +635,10 @@ def _permission_for(path, method):
     if path.startswith("/api/records"):
         # 导入/新增记录：列表所有登录用户可看（路由内按模块校验权限）；删除记录仅管理员
         return ("admin", "") if method == "DELETE" else ("any", "")
+    if path.startswith("/api/me/bark"):
+        return ("any", "")
+    if path == "/api/bark" or path.startswith("/api/bark/"):
+        return ("admin", "")
     if path.startswith("/api/backup"):
         return ("admin", "")
     if (path.startswith("/api/companies") or path.startswith("/api/accounts")
@@ -948,9 +953,11 @@ def auth_login():
         row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
         if not row:
             _login_log(conn, username, False, "用户名不存在")
+            bark.on_login_failure(conn, username, _client_ip())
             return jsonify(ok=False, error="用户名或密码错误"), 401
         if not check_password_hash(row["password_hash"], password):
             _login_log(conn, row["username"], False, "密码错误", row["id"])
+            bark.on_login_failure(conn, row["username"], _client_ip())
             return jsonify(ok=False, error="用户名或密码错误"), 401
         if _totp_enabled(row):
             # 管理员已开启登录二次验证：密码校验通过后先进入“待验证”状态，不建立正式会话
@@ -993,6 +1000,7 @@ def auth_login_2fa():
             ok = used_recovery
         if not ok:
             _login_log(conn, row["username"], False, "两步验证失败", row["id"])
+            bark.on_login_failure(conn, row["username"], _client_ip())
             return jsonify(ok=False, error="验证码不正确或已过期，请核对手机验证器后重新输入", need_2fa=True), 401
         user = _user_public(conn, row)
         recovery_left = max(0, len(_recovery_hashes(row)) - 1) if used_recovery else None
@@ -1352,6 +1360,7 @@ def api_user_delete(uid):
         conn.execute("DELETE FROM user_permissions WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM user_departments WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM password_reset_requests WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM user_bark WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM login_logs WHERE user_id=? OR username=?", (uid, row["username"]))
         conn.execute("DELETE FROM users WHERE id=?", (uid,))
     return jsonify(ok=True)
@@ -1380,6 +1389,9 @@ def reset_admin_password():
         conn.execute("DELETE FROM user_departments")
         conn.execute("DELETE FROM password_reset_requests")
         conn.execute("DELETE FROM login_logs")
+        conn.execute("DELETE FROM user_bark")
+        conn.execute("DELETE FROM bark_logs")
+        conn.execute("DELETE FROM app_meta WHERE key IN ('bark_login_alert')")
         conn.execute("DELETE FROM users")
     return True
 

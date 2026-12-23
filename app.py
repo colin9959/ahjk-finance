@@ -90,6 +90,7 @@ from routes_approval import bp as approval_bp  # noqa: E402
 from routes_attachments import bp as attachments_bp  # noqa: E402
 from routes_auth import bp as auth_bp  # noqa: E402
 from routes_backup import bp as backup_bp  # noqa: E402
+from routes_bark import bp as bark_bp  # noqa: E402
 from routes_bidding import bp as bidding_bp  # noqa: E402
 from routes_business import bp as business_bp  # noqa: E402
 from routes_general import bp as general_bp  # noqa: E402
@@ -107,11 +108,12 @@ app.register_blueprint(business_bp)
 app.register_blueprint(bidding_bp)
 app.register_blueprint(general_bp)
 app.register_blueprint(backup_bp)
+app.register_blueprint(bark_bp)
 app.register_blueprint(attachments_bp)
 app.register_blueprint(approval_bp)
 app.register_blueprint(records_bp)
 
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.1.3"
 
 
 @app.get("/")
@@ -320,10 +322,27 @@ def main():
         reset_admin_password()
         print(f"已清除登录账号，下次打开软件时请重新设置管理员账号（默认「{ADMIN_USERNAME}」）和密码（业务数据不受影响）。", flush=True)
         return
+    if "--bark-upgrade-note" in sys.argv:
+        # 系统升级前提醒：python app.py --bark-upgrade-note pre 新版本号（升级脚本在停止服务前调用）
+        from routes_bark import send_upgrade_pre
+
+        idx = sys.argv.index("--bark-upgrade-note")
+        target = ""
+        for a in sys.argv[idx + 1:]:
+            if a.startswith("-") or a.strip().lower() in ("pre", "before", "post", "after"):
+                continue
+            target = a.strip()
+        ok = send_upgrade_pre(target)
+        print("升级前提示已推送给管理员" if ok else "升级前提示未发送（未配置 Bark 推送或发送超时）", flush=True)
+        return
     # 启动后台自动备份调度（按 app_meta 中的 backup_config 定时执行）
     from routes_backup import start_scheduler
 
     start_scheduler()
+    # 启动 Bark 推送调度（每日待办摘要 / 证件到期提醒 / 升级完成后提示）
+    from routes_bark import start_scheduler as start_bark_scheduler
+
+    start_bark_scheduler(APP_VERSION)
     host = (os.environ.get("FINANCE_HOST") or "127.0.0.1").strip() or "127.0.0.1"
     is_local = host in LOOPBACK_HOSTS
     port_env = (os.environ.get("FINANCE_PORT") or "").strip()
