@@ -111,7 +111,7 @@ app.register_blueprint(attachments_bp)
 app.register_blueprint(approval_bp)
 app.register_blueprint(records_bp)
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 
 
 @app.get("/")
@@ -197,7 +197,32 @@ def _serve(host: str, port: int):
         serve = None
     if serve is not None:
         print(f"  服务模式：waitress（{threads} 线程）", flush=True)
-        serve(app, host=host, port=port, threads=threads, ident="ahjk-finance")
+        # waitress 3.x 默认会清除 X-Forwarded-* 请求头（ProxyFix 因此拿不到真实客户端 IP）。
+        # FINANCE_TRUST_PROXY=1 时：设了 FINANCE_TRUSTED_PROXY（反代来源 IP）则只信任该来源，
+        # 否则关闭清除、由 ProxyFix 统一还原（与旧版行为一致）。
+        kw = {}
+        try:
+            from waitress.adjustments import Adjustments
+
+            has_proxy_cfg = "clear_untrusted_proxy_headers" in Adjustments._param_map
+        except Exception:
+            has_proxy_cfg = False
+        if has_proxy_cfg and os.environ.get("FINANCE_TRUST_PROXY") == "1":
+            trusted = (os.environ.get("FINANCE_TRUSTED_PROXY") or "").strip()
+            if trusted:
+                kw.update(
+                    trusted_proxy=trusted,
+                    trusted_proxy_count=1,
+                    trusted_proxy_headers={
+                        "x-forwarded-for",
+                        "x-forwarded-proto",
+                        "x-forwarded-host",
+                        "x-forwarded-port",
+                    },
+                )
+            else:
+                kw["clear_untrusted_proxy_headers"] = False
+        serve(app, host=host, port=port, threads=threads, ident="ahjk-finance", **kw)
     else:
         print("  服务模式：Flask 内置服务器", flush=True)
         app.run(host=host, port=port, debug=False, threaded=True, use_reloader=False)

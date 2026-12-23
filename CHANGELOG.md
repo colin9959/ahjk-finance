@@ -4,6 +4,20 @@
 
 写法约定：每个版本以 `## vX.Y.Z（日期）` 开头，正文用列表列出更新内容；发版前先在此补充当前版本章节。
 
+## v2.1.1（2026-12-23）
+
+**一、修复：反向代理后登录 IP 记录不到真实客户端地址**
+
+- 原因：v2.1.0 起容器内 waitress 3.x 默认会**清除所有 `X-Forwarded-*` 请求头**（`clear_untrusted_proxy_headers` 默认开启），`ProxyFix` 拿不到反代传入的 `X-Forwarded-For`，`request.remote_addr` 始终是反向代理的本机地址（内网 IP）。
+- 修复：`app.py` 启动 waitress 时，`FINANCE_TRUST_PROXY=1` 下不再让它清除转发头——未设 `FINANCE_TRUSTED_PROXY` 时传 `clear_untrusted_proxy_headers=False`（与原行为一致，信任任意来源）；设了 `FINANCE_TRUSTED_PROXY`（反代来源 IP）时改用 waitress 的 `trusted_proxy` / `trusted_proxy_count=1` / `trusted_proxy_headers={x-forwarded-for, x-forwarded-proto, x-forwarded-host, x-forwarded-port}`，**只信任该来源**的转发头，局域网直连伪造 `X-Forwarded-For` 无效。
+- 新增可选环境变量 `FINANCE_TRUSTED_PROXY`（反代/网关的 IP；留空则关闭来源校验）。NAS 版 `nas/docker-compose.nas.yml` 已带 `FINANCE_TRUST_PROXY: "1"` 与 `FINANCE_TRUSTED_PROXY`（填反代来源 IP）。
+- 使用前提：反向代理（lucky 等）须在对应子规则开启「追加客户端 IP 到指定 Header」，Key 填 `X-Forwarded-For`（可再加 `X-Forwarded-Proto`）；应用只认 `X-Forwarded-For`，不认 `X-Real-IP`。
+
+**二、随版附带**
+
+- 三份 `docker-compose.yml` 均显式补上 `FINANCE_ATTACH_KEY_FILE: /data/.attach_key`（与默认路径一致，仅作明确声明）；`docker-compose.yml` 镜像版本升至 `2.1.1`。
+- `APP_VERSION` 升至 `2.1.1`（`/api/health` 返回 `"version":"2.1.1"`）。
+
 ## v2.1.0（2026-12-23）
 
 **一、附件文件加密（证书扫描件 / 项目合同 / 审批附件）**

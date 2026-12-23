@@ -5,7 +5,7 @@
 镜像由 GitHub Actions 自动构建并发布：
 
 - `ghcr.io/colin9959/ahjk-finance:latest`（最新版）
-- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `2.1.0`，对应每次发布）
+- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `2.1.1`，对应每次发布）
 
 每个版本的更新内容见 [Releases](https://github.com/colin9959/ahjk-finance/releases) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
@@ -103,6 +103,7 @@ sudo docker run -d --name ahjk-finance --restart unless-stopped \
   -p 8765:8765 \
   -e TZ=Asia/Shanghai -e FINANCE_HOST=0.0.0.0 -e FINANCE_PORT=8765 -e FINANCE_NO_BROWSER=1 \
   -e FINANCE_DB=/data/finance.db -e FINANCE_THREADS=8 -e FINANCE_TRUST_PROXY=1 \
+  -e FINANCE_ATTACH_KEY_FILE=/data/.attach_key \
   -e FINANCE_DB_KEY_FILE=/data/.dbkey -e FINANCE_SESSION_KEY_FILE=/data/.session_key \
   -v /vol1/1000/docker/ahjk-finance/data:/data \
   ghcr.io/colin9959/ahjk-finance:latest
@@ -117,11 +118,17 @@ sudo docker compose pull
 sudo docker compose up -d
 ```
 
-想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `2.1.0`）。从 v1.4.x 升级到 v2.0.0 前请先备份 `data/`；升级后旧版镜像无法打开加密库，回滚需用 `data/backup/finance_pre_encrypt_*.db` 换回主库并删除 `-wal` / `-shm` 后再启动旧版镜像。v2.0.x → v2.1.0 升级前请备份整个 `data/`（含 `附件/`）；v2.1.0 起附件为密文，回滚旧版镜像需同时恢复升级前的 `附件/` 备份并删除 `.attach_key`。
+想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `2.1.1`）。从 v1.4.x 升级到 v2.0.0 前请先备份 `data/`；升级后旧版镜像无法打开加密库，回滚需用 `data/backup/finance_pre_encrypt_*.db` 换回主库并删除 `-wal` / `-shm` 后再启动旧版镜像。v2.0.x → v2.1.0 升级前请备份整个 `data/`（含 `附件/`）；v2.1.0 起附件为密文，回滚旧版镜像需同时恢复升级前的 `附件/` 备份并删除 `.attach_key`。
 
 ## 版本更新记录
 
-每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v2.1.0** 的更新要点：
+每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v2.1.1** 的更新要点：
+
+1. **修复反向代理后登录 IP 记不到真实地址**：waitress 3.x 默认会清除 `X-Forwarded-*` 请求头，导致 `ProxyFix` 拿不到反代传入的 `X-Forwarded-For`；现在 `FINANCE_TRUST_PROXY=1` 时不再清除（设了 `FINANCE_TRUSTED_PROXY` 则只信任该来源 IP 的转发头，伪造无效）。
+2. **新增 `FINANCE_TRUSTED_PROXY`**（可选）：反代/网关来源 IP；lucky 需在对应子规则开启「追加客户端 IP 到指定 Header」，Key 填 `X-Forwarded-For`（应用不认 `X-Real-IP`）。
+3. **compose 明确声明 `FINANCE_ATTACH_KEY_FILE=/data/.attach_key`**，镜像版本同步至 `2.1.1`。
+
+v2.1.0 更新要点：
 
 1. **业务附件落盘加密（AES-256-GCM）**：`data/附件/` 下的证书扫描件、合同扫描件、审批附件、财务回单等全部加密存储（文件头 `AHJKATT1` 魔数 + 随机 nonce + 密文 + 认证标签，AAD 绑定版本），独立密钥 `data/.attach_key`（权限 600，缺失时自动生成；有密文但缺密钥时拒绝启动、不生成新密钥）；遗留明文附件启动时自动逐文件加密（先写临时文件回读校验再原子替换，失败保留原文件下次重试）；查看 / 下载时在内存解密并禁止缓存；公司图标 `data/附件/brand/` 保持明文。`--rekey` 更换数据库密钥并同步重新加密 TOTP 密钥，附件密钥独立不变。
 2. **登录审计（最近登录 + 登录记录）**：记录每次登录的时间、IP、结果（成功 / 失败）与说明，密码错误、两步验证失败 / 通过均记录；管理员在「用户设置」用户列表「最近登录」列查看最近一次，点「登录记录」弹窗查看该用户**最近 10 条**（按登录时间倒序）；删除用户时同时清理其登录记录。
@@ -201,6 +208,7 @@ sudo docker build -t ahjk-finance:local .
 | `FINANCE_NO_BROWSER` | 未设置 | 设为 `1` 时不自动打开浏览器（容器内固定） |
 | `FINANCE_THREADS` | `8` | waitress 工作线程数 |
 | `FINANCE_TRUST_PROXY` | 未设置 | 设为 `1` 时信任反向代理头（lucky 等 https 反代） |
+| `FINANCE_TRUSTED_PROXY` | 未设置 | 可选：反代来源 IP，只信任该来源的 `X-Forwarded-*` 头；不设则信任任意来源（建议配合仅局域网/反代可达 8765 使用） |
 | `FINANCE_DB_KEY_FILE` | `/data/.dbkey`（容器内） | 数据库密钥文件路径（v2.0 起，一行 64 位 hex，权限建议 600） |
 | `FINANCE_DB_KEY` | 未设置 | 直接以环境变量提供数据库密钥（64 位 hex），优先于密钥文件 |
 | `FINANCE_SESSION_KEY_FILE` | `/data/.session_key`（容器内） | 会话签名密钥文件路径（v2.0 起，缺失时自动生成） |
@@ -216,7 +224,7 @@ sudo docker build -t ahjk-finance:local .
 
 ## 安全提示
 
-- 不要把 8765 端口直接映射到公网；外网访问请走反向代理 + https。
+- 不要把 8765 端口直接映射到公网；外网访问请走反向代理 + https。经反向代理部署时，请让代理在请求中追加 `X-Forwarded-For`（lucky 子规则开启「追加客户端 IP 到指定 Header」），并把 `FINANCE_TRUSTED_PROXY` 设为代理来源 IP，既能让登录审计记录真实 IP，也能防止转发头被伪造。
 - **v2.0 起数据库全库加密、v2.1 起业务附件亦加密**：`data/finance.db` 及随之产生的备份文件离开主机后无法在无密钥情况下打开；`data/附件/` 下业务附件为 AES-256-GCM 密文，无 `.attach_key` 无法解密。请妥善保管 `data/.dbkey`、`data/.session_key`、`data/.attach_key`（离线另存一份）并限制 `data/` 目录访问权限。导出的 Excel 仍为明文文件。
 - **升级后请尽快修改管理员与各用户密码**：明文时期的旧备份（`data/backup/finance_pre_encrypt_*.db` 等）仍是明文，暴露风险等同于升级前，请限制访问或在确认稳定后按需清理。
 - 管理员与普通用户的密码均以加盐哈希保存在数据库中，不存明文；普通用户忘记密码可在登录页「忘记密码？」提交申请，由管理员在用户设置中重置为新的初始密码（用户登录后需再次重新设置）；管理员可在账号菜单开启**登录二次验证（TOTP）**；管理员密码可在部署目录执行 `sudo docker compose exec finance python app.py --reset-password` 重置（会清空所有账号含普通用户并同时关闭二次验证，之后重新初始化管理员，不影响业务数据）。

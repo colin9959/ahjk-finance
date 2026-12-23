@@ -14,10 +14,13 @@ services:
       FINANCE_NO_BROWSER: "1"
       FINANCE_DB: /data/finance.db
       FINANCE_THREADS: "8"
-      # v2.0.0：数据库加密密钥文件与会话签名密钥文件（在 data 目录内；密钥丢失库将无法打开，务必备份）
+      # v2.0.0 起三个密钥文件均在 data 目录内，缺一不可、务必备份：
+      #   .dbkey 数据库密钥 / .session_key 会话签名密钥 / .attach_key 附件密钥（v2.1.0 起）
       FINANCE_DB_KEY_FILE: /data/.dbkey
       FINANCE_SESSION_KEY_FILE: /data/.session_key
-      # 经 lucky 等反向代理 + https 访问时保持开启
+      FINANCE_ATTACH_KEY_FILE: /data/.attach_key
+      # 经 lucky 等反向代理 + https 访问时保持开启（反代需追加 X-Forwarded-For）
+      # 可选：FINANCE_TRUSTED_PROXY 填反代来源 IP，只信任该来源的转发头（不填则信任任意来源，建议 8765 仅对局域网/反代开放）
       FINANCE_TRUST_PROXY: "1"
     volumes:
       # 数据目录：DB 在 ./data/finance.db，在线备份也放这里（./data/backup）
