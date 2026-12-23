@@ -5,20 +5,30 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import struct
 import time
+import uuid
+from pathlib import Path
 from urllib.parse import quote
 
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, current_app, jsonify, request, send_file, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from db import db_session, now_str
+from db import DB_PATH, db_session, now_str
 
 bp = Blueprint("auth", __name__)
 
 BRAND_NAME = "安徽交科"
+DEFAULT_COMPANY_NAME = "安徽交科智能科技有限公司"  # 登录页左上角与页面标题的公司名称
+DEFAULT_SHORT_NAME = "安徽交科"                  # 首页左上角公司简称
+BRAND_LOGO_MAX_BYTES = 2 * 1024 * 1024
+BRAND_LOGO_MIME = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp",
+}
 ADMIN_USERNAME = "安徽交科"  # 旧账本 / 重置后的默认管理员用户名（首次设置时可自行修改）
 HASH_METHOD = "pbkdf2:sha256"
 PW_MIN, PW_MAX = 6, 64
@@ -73,6 +83,8 @@ DEPARTMENTS = ["综合部", "财务部", "采购部", "工程部", "经营部"]
 # 无需登录即可访问的接口
 PUBLIC_API = {
     "/api/health",
+    "/api/brand",
+    "/api/brand/logo",
     "/api/auth/status",
     "/api/auth/setup",
     "/api/auth/login",
@@ -80,6 +92,139 @@ PUBLIC_API = {
     "/api/auth/logout",
     "/api/auth/forgot-password",
 }
+
+# ---- 公司品牌（v1.4.5）：管理员可自定义首页左上角图标、公司名称与简称；设置后登录页左上角同步改变
+# 配置存于 app_meta 表 brand 键（JSON）；自定义图标文件存于数据目录下「附件/brand/」。
+
+
+def brand_logo_dir() -> Path:
+    """品牌图标目录：与 finance.db 同级的数据目录下「附件/brand」。"""
+    return Path(DB_PATH).parent / "附件" / "brand"
+
+
+def _brand_defaults() -> dict:
+    return {"company_name": DEFAULT_COMPANY_NAME, "short_name": DEFAULT_SHORT_NAME, "logo": ""}
+
+
+def _norm_brand_text(v) -> str:
+    return " ".join(str(v or "").replace("\r", " ").replace("\n", " ").replace("\t", " ").split())
+
+
+def _safe_brand_logo_name(name) -> str:
+    s = str(name or "").strip()
+    if not s or "/" in s or "\\" in s or s in (".", ".."):
+        return ""
+    return s
+
+
+def read_brand_config(conn) -> dict:
+    """读取品牌配置（未设置时返回默认值：安徽交科智能科技有限公司 / 安徽交科 / 默认图标）。"""
+    cfg = _brand_defaults()
+    row = conn.execute("SELECT value FROM app_meta WHERE key='brand'").fetchone()
+    if row and row["value"]:
+        try:
+            d = json.loads(row["value"])
+        except Exception:
+            d = None
+        if isinstance(d, dict):
+            cn = _norm_brand_text(d.get("company_name"))
+            sn = _norm_brand_text(d.get("short_name"))
+            if cn:
+                cfg["company_name"] = cn[:40]
+            if sn:
+                cfg["short_name"] = sn[:20]
+            cfg["logo"] = _safe_brand_logo_name(d.get("logo"))
+    return cfg
+
+
+def write_brand_config(conn, cfg):
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta(key, value) VALUES ('brand', ?)",
+        (json.dumps({
+            "company_name": cfg.get("company_name") or DEFAULT_COMPANY_NAME,
+            "short_name": cfg.get("short_name") or DEFAULT_SHORT_NAME,
+            "logo": _safe_brand_logo_name(cfg.get("logo")),
+        }, ensure_ascii=False),),
+    )
+
+
+def brand_logo_url(cfg) -> str:
+    logo = _safe_brand_logo_name((cfg or {}).get("logo"))
+    if logo:
+        return "/api/brand/logo?v=" + quote(logo)
+    return "/static/img/logo.png"
+
+
+def public_brand(cfg) -> dict:
+    cfg = cfg or _brand_defaults()
+    return {
+        "company_name": cfg.get("company_name") or DEFAULT_COMPANY_NAME,
+        "short_name": cfg.get("short_name") or DEFAULT_SHORT_NAME,
+        "logo_url": brand_logo_url(cfg),
+        "has_custom_logo": bool(_safe_brand_logo_name(cfg.get("logo"))),
+    }
+
+
+def get_brand_public() -> dict:
+    with db_session() as conn:
+        cfg = read_brand_config(conn)
+    return public_brand(cfg)
+
+
+def brand_logo_path() -> Path | None:
+    """当前自定义图标文件路径；未自定义或文件不存在返回 None（调用方回退默认图标）。"""
+    with db_session() as conn:
+        cfg = read_brand_config(conn)
+    name = _safe_brand_logo_name(cfg.get("logo"))
+    if not name:
+        return None
+    p = brand_logo_dir() / name
+    return p if p.is_file() else None
+
+
+def _brand_logo_bytes(f):
+    """校验并读取上传的品牌图标；返回 (ext, data)。"""
+    if not f or not f.filename:
+        raise ValueError("请选择图标图片")
+    ext = os.path.splitext(f.filename)[1].lower()
+    if ext not in BRAND_LOGO_MIME:
+        raise ValueError("图标仅支持 PNG / JPG / WebP / GIF / BMP 图片")
+    data = f.read(BRAND_LOGO_MAX_BYTES + 1)
+    if not data:
+        raise ValueError("图标文件内容为空，请重新选择")
+    if len(data) > BRAND_LOGO_MAX_BYTES:
+        raise ValueError("图标文件不能超过 2MB，请压缩后再上传")
+    head = data[:16]
+    ok = (
+        head.startswith(b"\x89PNG\r\n\x1a\n")
+        or head.startswith(b"\xff\xd8\xff")
+        or head.startswith(b"GIF87a")
+        or head.startswith(b"GIF89a")
+        or (head[:4] == b"RIFF" and data[8:12] == b"WEBP")
+        or head.startswith(b"BM")
+    )
+    if not ok:
+        raise ValueError("图标文件不是有效的图片（仅支持 PNG / JPG / WebP / GIF / BMP）")
+    return ext, data
+
+
+def _remove_brand_logo_file(filename):
+    name = _safe_brand_logo_name(filename)
+    if not name:
+        return
+    try:
+        (brand_logo_dir() / name).unlink()
+    except OSError:
+        pass
+
+
+def _save_brand_logo_file(blob: bytes, ext: str) -> str:
+    folder = brand_logo_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    filename = "logo_" + uuid.uuid4().hex[:12] + ext
+    (folder / filename).write_bytes(blob)
+    return filename
+
 
 # ---- 管理员登录二次验证（v1.3.9）：标准 TOTP（HMAC-SHA1 / 6 位 / 30 秒）
 # 兼容 Google Authenticator、Microsoft Authenticator、手机厂商自带验证器等
@@ -472,6 +617,8 @@ def _permission_for(path, method):
     """按接口路径判断所需权限：('any'|'admin'|'perm', module_key)。"""
     if path.startswith("/api/auth/users"):
         return ("admin", "")
+    if path.startswith("/api/settings/brand"):
+        return ("admin", "")
     if path.startswith("/api/auth/") or path == "/api/health":
         return ("any", "")
     if path in ("/api/bootstrap", "/api/home/overview"):
@@ -574,6 +721,100 @@ def _auth_guard():
     return None
 
 
+@bp.get("/api/brand")
+def api_brand_public():
+    """当前品牌配置（无需登录：登录页左上角图标与公司名称读取用）。"""
+    with db_session() as conn:
+        cfg = read_brand_config(conn)
+    return jsonify(ok=True, **public_brand(cfg))
+
+
+@bp.get("/api/brand/logo")
+def api_brand_logo():
+    """品牌图标（无需登录）：自定义图标文件，未自定义时回退默认 static/img/logo.png。"""
+    name = ""
+    with db_session() as conn:
+        name = _safe_brand_logo_name(read_brand_config(conn).get("logo"))
+    if name:
+        p = brand_logo_dir() / name
+        if p.is_file():
+            mime = BRAND_LOGO_MIME.get(os.path.splitext(name)[1].lower(), "application/octet-stream")
+            resp = send_file(str(p), mimetype=mime, conditional=False, max_age=0)
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            resp.headers["Cache-Control"] = "no-cache"
+            return resp
+    return current_app.send_static_file("img/logo.png")
+
+
+@bp.get("/api/settings/brand")
+def api_settings_brand_get():
+    """管理员读取品牌设置（含默认值）。"""
+    with db_session() as conn:
+        cfg = read_brand_config(conn)
+    return jsonify(ok=True, **public_brand(cfg),
+                   defaults={"company_name": DEFAULT_COMPANY_NAME, "short_name": DEFAULT_SHORT_NAME})
+
+
+@bp.post("/api/settings/brand")
+def api_settings_brand_save():
+    """管理员保存公司名称与简称（图标通过 /api/settings/brand/logo 上传）。"""
+    data = request.get_json(silent=True) or {}
+    company_name = _norm_brand_text(data.get("company_name"))
+    short_name = _norm_brand_text(data.get("short_name"))
+    if not company_name:
+        raise ValueError("请填写公司名称")
+    if len(company_name) > 40:
+        raise ValueError("公司名称最多 40 个字符")
+    if not short_name:
+        raise ValueError("请填写公司简称")
+    if len(short_name) > 20:
+        raise ValueError("公司简称最多 20 个字符")
+    with db_session() as conn:
+        cfg = read_brand_config(conn)
+        cfg["company_name"] = company_name
+        cfg["short_name"] = short_name
+        write_brand_config(conn, cfg)
+    return jsonify(ok=True, **public_brand(cfg))
+
+
+@bp.post("/api/settings/brand/logo")
+def api_settings_brand_logo_upload():
+    """管理员上传自定义图标（multipart 字段 file 或 logo）。"""
+    f = request.files.get("file") or request.files.get("logo")
+    ext, blob = _brand_logo_bytes(f)
+    filename = _save_brand_logo_file(blob, ext)
+    old = ""
+    try:
+        with db_session() as conn:
+            cfg = read_brand_config(conn)
+            old = _safe_brand_logo_name(cfg.get("logo"))
+            cfg["logo"] = filename
+            write_brand_config(conn, cfg)
+    except Exception:
+        try:
+            (brand_logo_dir() / filename).unlink()
+        except OSError:
+            pass
+        raise
+    if old and old != filename:
+        _remove_brand_logo_file(old)
+    return jsonify(ok=True, **public_brand(cfg))
+
+
+@bp.delete("/api/settings/brand/logo")
+def api_settings_brand_logo_reset():
+    """管理员恢复默认图标。"""
+    old = ""
+    with db_session() as conn:
+        cfg = read_brand_config(conn)
+        old = _safe_brand_logo_name(cfg.get("logo"))
+        cfg["logo"] = ""
+        write_brand_config(conn, cfg)
+    if old:
+        _remove_brand_logo_file(old)
+    return jsonify(ok=True, **public_brand(cfg))
+
+
 @bp.get("/api/auth/status")
 def auth_status():
     with db_session() as conn:
@@ -583,9 +824,11 @@ def auth_status():
         admin_username = admin["username"] if admin else ADMIN_USERNAME
         user = _user_public(conn, row)
         totp_enabled = _totp_enabled(row)
+        brand_cfg = public_brand(read_brand_config(conn))
     return jsonify(
         ok=True,
-        brand=BRAND_NAME,
+        brand=brand_cfg["short_name"],
+        brand_config=brand_cfg,
         admin_username=admin_username,
         initialized=initialized,
         authenticated=bool(row),
@@ -600,11 +843,24 @@ def auth_status():
 
 @bp.post("/api/auth/setup")
 def auth_setup():
-    """初次使用：设置管理员账号（默认“安徽交科”，可修改）与密码，并自动登录。"""
-    data = request.get_json(silent=True) or {}
+    """初次使用：设置管理员账号（默认“安徽交科”，可修改）与密码，并同时设置公司名称、简称与图标（可选）；自动登录。"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        data = request.form.to_dict() if request.form else {}
     username = _check_username(data.get("username") or ADMIN_USERNAME)
     pw = data.get("password")
     confirm = data.get("confirm")
+    company_name = _norm_brand_text(data.get("company_name"))
+    short_name = _norm_brand_text(data.get("short_name"))
+    if company_name and len(company_name) > 40:
+        raise ValueError("公司名称最多 40 个字符")
+    if short_name and len(short_name) > 20:
+        raise ValueError("公司简称最多 20 个字符")
+    logo_staged = None
+    logo_file = request.files.get("logo") if request.files else None
+    if logo_file and logo_file.filename:
+        logo_staged = _brand_logo_bytes(logo_file)  # 先校验（格式 / 大小），再随事务保存
+    old_logo = ""
     with db_session() as conn:
         if _users_exist(conn):
             return jsonify(ok=False, error="管理员账号与密码已设置，请直接登录", initialized=True), 409
@@ -615,12 +871,25 @@ def auth_setup():
             (username, generate_password_hash(pw, method=HASH_METHOD), "admin", ts, ts),
         )
         uid = cur.lastrowid
+        if company_name or short_name or logo_staged:
+            cfg = read_brand_config(conn)
+            if company_name:
+                cfg["company_name"] = company_name
+            if short_name:
+                cfg["short_name"] = short_name
+            if logo_staged:
+                old_logo = _safe_brand_logo_name(cfg.get("logo"))
+                cfg["logo"] = _save_brand_logo_file(logo_staged[1], logo_staged[0])
+            write_brand_config(conn, cfg)
         row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         user = _user_public(conn, row)
+        brand_cfg = public_brand(read_brand_config(conn))
+    if old_logo:
+        _remove_brand_logo_file(old_logo)
     session.clear()
     session["uid"] = uid
     session.permanent = True
-    return jsonify(ok=True, user=user)
+    return jsonify(ok=True, user=user, brand_config=brand_cfg)
 
 
 @bp.post("/api/auth/login")

@@ -14,6 +14,7 @@ from core import (
     get_company_or_404,
     period_label,
     period_suffix,
+    project_code_sort_key,
     project_lookup,
     query_int,
     range_args,
@@ -886,17 +887,27 @@ def _project_effective(conn, cid, invs, flows):
     return eff
 
 
-# 项目回款统计支持排序的列（project_code 为字符串列，其余为数值列）
+# 项目回款统计支持排序的列（project_code 按项目编码库规则排序，其余为数值列）
 COLLECTION_SORT_FIELDS = ("project_code", "contract_amount", "invoice_amount", "received_amount", "outstanding")
+# 不列入项目回款统计的项目编码（v1.4.5：AHJK001 不列入此表）
+COLLECTION_EXCLUDED_CODES = ("AHJK001",)
+
+
+def _collection_excluded(code) -> bool:
+    return (code or "").strip().upper() in COLLECTION_EXCLUDED_CODES
 
 
 def _collection_sort(sort, order):
-    """项目回款统计排序：默认按开票金额倒序（保持原有次序）；支持项目编码 / 合同金额 / 开票金额 / 已收金额 / 未收金额的正序、倒序。"""
-    field = sort if sort in COLLECTION_SORT_FIELDS else "invoice_amount"
-    direction = (order or "desc").lower()
+    """项目回款统计排序（v1.4.5）：默认按项目编码升序（沿用项目编码库排列规则：
+    AHJK 开头优先，其后按字母前缀 A→B→C、年份、尾数，无法解析的排最后）；
+    支持项目编码 / 合同金额 / 开票金额 / 已收金额 / 未收金额的正序、倒序。"""
+    if sort not in COLLECTION_SORT_FIELDS:
+        return "project_code", "asc"
+    default_dir = "asc" if sort == "project_code" else "desc"
+    direction = (order or "").lower()
     if direction not in ("asc", "desc"):
-        direction = "desc"
-    return field, direction
+        direction = default_dir
+    return sort, direction
 
 
 def _collection_data(conn, cid, date_from, date_to, q="", sort="", order=""):
@@ -920,6 +931,10 @@ def _collection_data(conn, cid, date_from, date_to, q="", sort="", order=""):
         if code and code not in pdata:
             pdata[code] = {"code": code, "name": _project_label(conn, cid, code) or "（未命名项目）",
                            "library": False, "seq": 999999, "contract_amount": 0.0}
+
+    # v1.4.5：AHJK001 不列入项目回款统计（列表、汇总、各公司回款情况、未分配、导出均不含）
+    for _code in [k for k in pdata.keys() if _collection_excluded(k)]:
+        pdata.pop(_code, None)
 
     def in_range(d):
         if date_from and (not d or d < date_from):
@@ -975,14 +990,18 @@ def _collection_data(conn, cid, date_from, date_to, q="", sort="", order=""):
     sort_field, sort_dir = _collection_sort(sort, order)
     desc = sort_dir == "desc"
     if sort_field == "project_code":
-        rows.sort(key=lambda x: x["project_code"], reverse=desc)
+        # 项目编码列：沿用项目编码库的排列规则（AHJK 优先 → 字母前缀 → 年份 → 尾数）
+        rows.sort(key=lambda x: (project_code_sort_key(x["project_code"]), x["project_code"]), reverse=desc)
     elif sort_field == "invoice_amount" and desc:
-        # 默认排序（开票金额倒序）：保持原有次序（开票金额 → 未收金额 → 项目编码）
-        rows.sort(key=lambda x: (-x["invoice_amount"], -(x["outstanding"]), x["project_code"]))
+        # 开票金额倒序：保持原有次序（开票金额 → 未收金额 → 项目编码）
+        rows.sort(key=lambda x: (-x["invoice_amount"], -(x["outstanding"]),
+                                 project_code_sort_key(x["project_code"]), x["project_code"]))
     elif desc:
-        rows.sort(key=lambda x: (-float(x.get(sort_field) or 0), x["project_code"]))
+        rows.sort(key=lambda x: (-float(x.get(sort_field) or 0),
+                                 project_code_sort_key(x["project_code"]), x["project_code"]))
     else:
-        rows.sort(key=lambda x: (float(x.get(sort_field) or 0), x["project_code"]))
+        rows.sort(key=lambda x: (float(x.get(sort_field) or 0),
+                                 project_code_sort_key(x["project_code"]), x["project_code"]))
 
     # 各公司分别统计（合并口径）：开票金额按销售发票所属公司归集；已收按到账流水所属公司归集，
     # 手工录入回款按所选「销售公司」归集；均与当前筛选项目范围、统计区间一致

@@ -1152,7 +1152,7 @@
   // =====================================================================
   // 系统管理 · 用户设置（仅管理员）
   // =====================================================================
-  const U = { users: null, modules: null, deptOptions: [], permLevels: [], resetRequests: [] };
+  const U = { users: null, modules: null, deptOptions: [], permLevels: [], resetRequests: [], brand: null };
   const DEPT_LABEL = { finance: '财务部', business: '业务部', general: '综合部', purchase: '工程部' };
   const DEFAULT_DEPTS = ['综合部', '财务部', '采购部', '工程部', '经营部'];
   const DEFAULT_PERM_LEVELS = [
@@ -1163,14 +1163,16 @@
   const PERM_LEVEL_NAMES = { all: '全部', view: '只浏览', add: '只新增不可删除' };
   let usersSeq = 0;
 
-  function usersReset() { usersSeq++; U.users = null; U.modules = null; U.deptOptions = []; U.permLevels = []; U.resetRequests = []; }
+  function usersReset() { usersSeq++; U.users = null; U.modules = null; U.deptOptions = []; U.permLevels = []; U.resetRequests = []; U.brand = null; }
 
   async function loadUsers(container) {
     const my = ++usersSeq;
     container.innerHTML = loadingHtml('正在加载用户列表…');
     let d;
+    let b = null;
     try {
       d = await api('/api/auth/users');
+      try { b = await api('/api/settings/brand'); } catch (e) { b = null; }
     } catch (e) {
       if (my === usersSeq) App.renderError(container, e);
       return;
@@ -1181,6 +1183,7 @@
     U.deptOptions = (d.dept_options && d.dept_options.length) ? d.dept_options : DEFAULT_DEPTS.slice();
     U.permLevels = (d.perm_levels && d.perm_levels.length) ? d.perm_levels : DEFAULT_PERM_LEVELS.slice();
     U.resetRequests = d.reset_requests || [];
+    U.brand = b || null;
     paintUsers(container);
   }
 
@@ -1200,6 +1203,87 @@
       out[cb.value] = sel ? sel.value : 'all';
     });
     return out;
+  }
+
+  function brandCardHtml() {
+    const bd = U.brand || App.state.brand || {};
+    return (
+      `<div class="card brand-card" id="brand-card">` +
+      `<div class="mini-title"><span>公司名称与图标</span><span class="line"></span></div>` +
+      `<div class="brand-setting">` +
+      `<div class="brand-logo-box"><img id="brand-logo-preview" src="${esc(bd.logo_url || '/static/img/logo.png')}" alt="公司图标"></div>` +
+      `<div class="brand-setting-main">` +
+      `<div class="form-grid">` +
+      `<div class="field"><label>公司名称（登录页左上角显示）</label><input class="input" id="brand-company-name" maxlength="40" value="${esc(bd.company_name || '')}" placeholder="例如 安徽交科智能科技有限公司"></div>` +
+      `<div class="field"><label>公司简称（首页左上角显示）</label><input class="input" id="brand-short-name" maxlength="20" value="${esc(bd.short_name || '')}" placeholder="例如 安徽交科"></div>` +
+      `</div>` +
+      `<div class="brand-setting-actions">` +
+      `<button class="btn soft sm" type="button" data-brand-act="logo">${ico('upload')}选择图标</button>` +
+      `<button class="btn ghost sm" type="button" data-brand-act="logo-reset">${ico('refresh')}恢复默认图标</button>` +
+      `<span class="small muted">支持 PNG / JPG / WebP / GIF / BMP，建议方形，不超过 2MB；保存后登录页左上角图标与公司名称同步改变。</span>` +
+      `<input type="file" id="brand-logo-file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>` +
+      `</div>` +
+      `</div>` +
+      `<button class="btn primary brand-save-btn" type="button" data-brand-act="save">保存名称</button>` +
+      `</div></div>`
+    );
+  }
+
+  function bindBrandCard(container) {
+    const card = container.querySelector('#brand-card');
+    if (!card) return;
+    const fileInput = card.querySelector('#brand-logo-file');
+    const preview = card.querySelector('#brand-logo-preview');
+    const applyResp = (r) => {
+      if (!r) return;
+      const next = { company_name: r.company_name, short_name: r.short_name, logo_url: r.logo_url };
+      if (App.applyBrand) App.applyBrand(next);
+      if (preview && next.logo_url) preview.src = next.logo_url;
+      if (U.brand) U.brand = Object.assign({}, U.brand, next);
+    };
+    card.querySelector('[data-brand-act="logo"]').addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      if (f.size > 2 * 1024 * 1024) { toast('图标文件不能超过 2MB，请压缩后再选择', 'warn'); fileInput.value = ''; return; }
+      const fd = new FormData();
+      fd.append('file', f);
+      try {
+        const r = await api('/api/settings/brand/logo', { method: 'POST', form: fd });
+        applyResp(r);
+        toast('公司图标已更新，登录页左上角同步改变', 'ok');
+      } catch (e) {
+        toast(e.message || '图标上传失败', 'err');
+      }
+      fileInput.value = '';
+    });
+    card.querySelector('[data-brand-act="logo-reset"]').addEventListener('click', async () => {
+      try {
+        const r = await api('/api/settings/brand/logo', { method: 'DELETE' });
+        applyResp(r);
+        toast('已恢复默认图标', 'ok');
+      } catch (e) {
+        toast(e.message || '恢复默认图标失败', 'err');
+      }
+    });
+    card.querySelector('[data-brand-act="save"]').addEventListener('click', async () => {
+      const company_name = (card.querySelector('#brand-company-name').value || '').trim();
+      const short_name = (card.querySelector('#brand-short-name').value || '').trim();
+      if (!company_name) { toast('请填写公司名称', 'warn'); return; }
+      if (short_name.length > 20) { toast('公司简称最多 20 个字符', 'warn'); return; }
+      if (!short_name) { toast('请填写公司简称', 'warn'); return; }
+      const btn = card.querySelector('[data-brand-act="save"]');
+      btn.disabled = true;
+      try {
+        const r = await api('/api/settings/brand', { method: 'POST', body: { company_name, short_name } });
+        applyResp(r);
+        toast('公司名称与简称已保存，登录页左上角同步改变', 'ok');
+      } catch (e) {
+        toast(e.message || '保存失败', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
   }
 
   function paintUsers(container) {
@@ -1268,8 +1352,9 @@
         );
       }).join('') +
       `</tbody></table></div>`;
-    container.innerHTML = head + notice + reqHtml + `<div class="card">${tableHtml}</div>`;
+    container.innerHTML = head + notice + brandCardHtml() + reqHtml + `<div class="card">${tableHtml}</div>`;
 
+    bindBrandCard(container);
     container.querySelector('[data-users-act="refresh"]').addEventListener('click', () => loadUsers(container));
     container.querySelector('[data-users-act="new"]').addEventListener('click', () => openUserModal(container, null));
     container.querySelectorAll('[data-reset-user]').forEach((b) => b.addEventListener('click', () => {

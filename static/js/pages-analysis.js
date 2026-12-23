@@ -455,7 +455,7 @@
   // ==========================================================================
   // 模块 06：项目回款统计
   // ==========================================================================
-  const CL_DEFAULT_SORT = { sort: 'invoice_amount', order: 'desc' };
+  const CL_DEFAULT_SORT = { sort: 'project_code', order: 'asc' };
   const cl = { filters: { date_from: '', date_to: '', q: '', ...CL_DEFAULT_SORT }, data: null };
   let clSeq = 0;
 
@@ -489,12 +489,12 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">07</span>项目回款统计</div>` +
-      `<div class="page-desc">按项目编码汇总全部公司的开票与回款（<b>不区分公司、合并统计</b>），顶部同时按销售公司分别显示开票、已收、未收、回款率。已收金额 = 购买方与流水交易方一致<b>自动关联</b> + <b>手动关联</b>流水 + <b>手工录入</b>回款，自动关联可取消；开票按开票日期、收款按收款日期落入统计区间。表头可点击切换正序 / 倒序排序。</div></div>` +
+      `<div class="page-desc">按项目编码汇总全部公司的开票与回款（<b>不区分公司、合并统计</b>），顶部同时按销售公司分别显示开票、已收、未收、回款率。已收金额 = 购买方与流水交易方一致<b>自动关联</b> + <b>手动关联</b>流水 + <b>手工录入</b>回款，自动关联可取消；开票按开票日期、收款按收款日期落入统计区间。默认按项目编码升序（与项目编码库排列规则一致，<b>AHJK001 不列入</b>），表头可点击切换正序 / 倒序排序。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button></div>` +
       `</div>` +
       `<div class="toolbar" id="cl-filters">` +
       rangeFieldHtml(f, '统计区间（开票 / 收款日期）') + quickRangeHtml(f) +
-      `<div class="field grow"><label>项目编码 / 项目名称</label><input class="input" data-f="q" value="${esc(f.q)}" placeholder="单独查询某个项目，例如 AHJK001 或 B2023001" style="min-width:220px"></div>` +
+      `<div class="field grow"><label>项目编码 / 项目名称</label><input class="input" data-f="q" value="${esc(f.q)}" placeholder="单独查询某个项目，例如 AHJK002 或 B2023001" style="min-width:220px"></div>` +
       `<button class="btn soft" type="button" data-act="query">${ico('search')}查询</button>` +
       `<button class="btn ghost" type="button" data-act="reset">重置</button>` +
       `</div>` +

@@ -16,6 +16,7 @@
       permissionLevels: {},
       isAdmin: false,
       modules: [],
+      brand: { company_name: '安徽交科智能科技有限公司', short_name: '安徽交科', logo_url: '/static/img/logo.png' },
     },
     Pages: {},
   };

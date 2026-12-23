@@ -31,6 +31,41 @@
   let currentPage = '';
   let certAlertShowing = false;
 
+  // v1.4.5 公司品牌：管理员可自定义首页左上角图标、公司名称与简称；登录页左上角同步改变
+  const DEFAULT_BRAND = { company_name: '安徽交科智能科技有限公司', short_name: '安徽交科', logo_url: '/static/img/logo.png' };
+  App.brandDefault = DEFAULT_BRAND;
+
+  function brandFromResp(r) {
+    if (!r || typeof r !== 'object') return null;
+    return {
+      company_name: r.company_name || DEFAULT_BRAND.company_name,
+      short_name: r.short_name || DEFAULT_BRAND.short_name,
+      logo_url: r.logo_url || DEFAULT_BRAND.logo_url,
+    };
+  }
+
+  function applyBrand(b) {
+    const next = brandFromResp(b);
+    if (next) App.state.brand = Object.assign({}, DEFAULT_BRAND, App.state.brand || {}, next);
+    const cur = App.state.brand || DEFAULT_BRAND;
+    document.querySelectorAll('.login-hero-logo').forEach((el) => { el.src = cur.logo_url; el.alt = cur.company_name; });
+    const cn = document.querySelector('.login-hero-cn');
+    if (cn) cn.textContent = cur.company_name;
+    const bm = document.querySelector('.brand-mark img');
+    if (bm) { bm.src = cur.logo_url; bm.alt = cur.short_name; }
+    const bn = document.querySelector('.brand-name');
+    if (bn) bn.textContent = cur.short_name;
+    const sv = document.querySelector('.sidebar-version');
+    if (sv) sv.textContent = cur.short_name + ' v' + (sv.dataset.ver || '');
+    const fav = document.querySelector('link[rel="icon"]');
+    if (fav) fav.href = cur.logo_url;
+    const loginRoot = document.getElementById('login-root');
+    if (loginRoot && !loginRoot.hidden) document.title = cur.company_name + ' · OA办公系统';
+    else if (currentPage && PAGE_META[currentPage]) document.title = PAGE_META[currentPage].title + ' · ' + cur.short_name;
+    return cur;
+  }
+  App.applyBrand = applyBrand;
+
   function renderCompanySelect() {
     const sel = document.getElementById('company-select');
     sel.innerHTML = App.state.companies.map((c) => `<option value="${c.id}" ${c.id === App.state.companyId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
@@ -124,7 +159,7 @@
     document.querySelectorAll('.nav-item').forEach((el) => el.classList.toggle('active', el.dataset.page === page));
     const crumb = document.getElementById('topbar-page');
     if (crumb) crumb.textContent = meta.title;
-    document.title = meta.title + ' · 安徽交科';
+    document.title = meta.title + ' · ' + ((App.state.brand && App.state.brand.short_name) || '安徽交科');
     const container = document.getElementById('page');
     try {
       const ret = meta.render(container);
@@ -638,7 +673,7 @@
   }
 
   // ------------------------------------------------------------------ 登录认证
-  const auth = { info: { initialized: false, user: null, adminUsername: '安徽交科', modules: [] }, appBound: false };
+  const auth = { info: { initialized: false, user: null, adminUsername: '安徽交科', modules: [], brand: null }, appBound: false };
 
   function applyAuth(user, modules) {
     const u = user || null;
@@ -689,10 +724,12 @@
         initialized: !!st.initialized, user: st.user || null,
         adminUsername: st.admin_username || '安徽交科', modules: st.modules || [],
         totp_enabled: !!st.totp_enabled, twofa_pending: !!st.twofa_pending,
+        brand: st.brand_config || null,
       };
       applyAuth(st.user, st.modules);
+      applyBrand(st.brand_config || null);
     } catch (e) {
-      auth.info = { initialized: false, user: null, adminUsername: '安徽交科', modules: [] };
+      auth.info = { initialized: false, user: null, adminUsername: '安徽交科', modules: [], brand: null };
       applyAuth(null);
     }
     return auth.info;
@@ -759,6 +796,7 @@
     if (totpForm) totpForm.hidden = true;
     setLoginErr('setup-err', '');
     setLoginErr('login-err', '');
+    applyBrand(auth.info.brand || App.state.brand || null);
     App.renderIcons(root);
     const target = initialized ? loginForm.querySelector('[name="password"]') : setupForm.querySelector('[name="password"]');
     if (target) setTimeout(() => target.focus(), 60);
@@ -828,21 +866,36 @@
       const username = (setupForm.querySelector('[name="username"]').value || '').trim();
       const pw = setupForm.querySelector('[name="password"]').value;
       const confirmPw = setupForm.querySelector('[name="confirm"]').value;
+      const companyName = ((setupForm.querySelector('[name="company_name"]') || {}).value || '').trim();
+      const shortName = ((setupForm.querySelector('[name="short_name"]') || {}).value || '').trim();
       if (username && username.length < 2) { setLoginErr('setup-err', '管理员账号至少 2 个字符（留空使用默认账号）'); return; }
       if (username && /\s/.test(username)) { setLoginErr('setup-err', '管理员账号不能包含空格'); return; }
       if (!pw) { setLoginErr('setup-err', '请设置登录密码'); return; }
       if (pw !== pw.trim()) { setLoginErr('setup-err', '密码首尾不能包含空格'); return; }
       if (pw.length < 6) { setLoginErr('setup-err', '密码至少 6 位'); return; }
       if (pw !== confirmPw) { setLoginErr('setup-err', '两次输入的密码不一致'); return; }
+      if (!companyName) { setLoginErr('setup-err', '请填写公司名称（登录页左上角显示）'); return; }
+      if (!shortName) { setLoginErr('setup-err', '请填写公司简称（首页左上角显示）'); return; }
+      const logoInput = setupForm.querySelector('[name="logo"]');
+      const logoFile = logoInput && logoInput.files && logoInput.files[0] ? logoInput.files[0] : null;
+      if (logoFile && logoFile.size > 2 * 1024 * 1024) { setLoginErr('setup-err', '图标文件不能超过 2MB，请压缩后再选择'); return; }
       const btn = document.getElementById('setup-btn');
       btn.disabled = true;
       btn.textContent = '正在设置…';
       try {
-        const res = await api('/api/auth/setup', { method: 'POST', body: { username: username || '安徽交科', password: pw, confirm: confirmPw }, allow401: true });
-        auth.info = { initialized: true, user: res.user, adminUsername: res.user.username, modules: auth.info.modules || [] };
+        const fd = new FormData();
+        fd.append('username', username || '安徽交科');
+        fd.append('password', pw);
+        fd.append('confirm', confirmPw);
+        fd.append('company_name', companyName);
+        fd.append('short_name', shortName);
+        if (logoFile) fd.append('logo', logoFile);
+        const res = await api('/api/auth/setup', { method: 'POST', form: fd, allow401: true });
+        auth.info = { initialized: true, user: res.user, adminUsername: res.user.username, modules: auth.info.modules || [], brand: res.brand_config || auth.info.brand || null };
         applyAuth(res.user, auth.info.modules);
+        applyBrand(res.brand_config || null);
         setupForm.reset();
-        toast('管理员账号与密码已设置', 'ok');
+        toast('管理员账号与公司信息已设置', 'ok');
         await enterApp(true);
       } catch (err) {
         setLoginErr('setup-err', err.message || '设置失败');

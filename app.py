@@ -11,7 +11,7 @@ import threading
 import traceback
 import webbrowser
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.exceptions import HTTPException
 
 from db import DB_PATH, connect, create_company, init_schema, resource_dir
@@ -78,16 +78,26 @@ app.register_blueprint(attachments_bp)
 app.register_blueprint(approval_bp)
 app.register_blueprint(records_bp)
 
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.5"
 
 
 @app.get("/")
 def index():
-    return render_template("index.html", version=APP_VERSION)
+    from routes_auth import get_brand_public
+
+    return render_template("index.html", version=APP_VERSION, brand=get_brand_public())
 
 
 @app.get("/favicon.ico")
 def favicon():
+    from routes_auth import BRAND_LOGO_MIME, brand_logo_path
+
+    p = brand_logo_path()
+    if p is not None:
+        mime = BRAND_LOGO_MIME.get(os.path.splitext(p.name)[1].lower(), "image/png")
+        resp = send_file(str(p), mimetype=mime, conditional=False, max_age=0)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
     return app.send_static_file("img/logo.png")
 
 
