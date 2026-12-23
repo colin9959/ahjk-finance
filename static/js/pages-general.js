@@ -32,7 +32,7 @@
     return (
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">综合部</span>仓管台账</div>` +
-      `<div class="page-desc">参数表、入库记录、出库记录、库存统计四个小模块；支持导入现有《仓库台账》Excel 格式，项目编码采用公司项目编码库。出库记录支持按<b>项目编码</b>查询与导出；所有数据支持勾选后两遍确认批量删除。</div></div>` +
+      `<div class="page-desc">参数表、入库记录、出库记录、库存统计四个小模块；支持导入现有《仓库台账》Excel，项目编码采用公司项目编码库，出库记录支持按<b>项目编码</b>查询与导出。</div></div>` +
       `<div class="page-actions">` +
       (App.canEdit('warehouse') ? `<button class="btn soft" type="button" data-wh-act="import">${ico('upload')}导入现有台账</button>` : '') +
       `<button class="btn gold" type="button" data-wh-act="export">${ico('download')}导出当前表</button>` +
@@ -740,7 +740,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">综合部</span>证书统计</div>` +
-      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，列表默认<b>折叠只显示第一本证书</b>，点击姓名旁的“N 本”可展开其余证书、再点“收起”折叠。<b>到期前 6 个月开始预警</b>（蓝色）；剩余 3 个月为临期（黄色），已过期标红；进入“证书统计”栏目时如有 3 个月内到期或已过期证书会弹窗提醒（仓管台账不弹窗）。每本证书可在操作列「扫描件」中上传<b>证书扫描件</b>作为附件（企业证书存放于 data/附件/证书/企业资料/[证书名称]，人员证书存放于 data/附件/证书/人员证书/[姓名]/[证书名称]，Docker / NAS 对应 /data/附件/证书/企业资料/[证书名称]、/data/附件/证书/人员证书/[姓名]/[证书名称]），支持预览、下载。</div></div>` +
+      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，默认<b>折叠只显示第一本</b>，点“N 本”展开。到期前 6 个月预警（蓝）、3 个月内临期（黄）、已过期标红，进入本栏目时弹窗提醒。每本证书可在「扫描件」列上传附件（存放于 data/附件/证书/）。</div></div>` +
       `<div class="page-actions">` +
       (canAdd ? `<button class="btn soft" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button>` : '') +
       (canAdd ? `<button class="btn soft" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button>` : '') +
@@ -1209,7 +1209,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">系统管理</span>用户设置</div>` +
-      `<div class="page-desc">管理员可新增普通用户，设置<b>所属部门（可多选）</b>与<b>职务</b>，并为普通用户分配可访问的模块及每个模块的<b>权限级别</b>（全部 / 只浏览 / 只新增不可删除）；未开通的模块在侧栏隐藏，接口也会拒绝访问。审批模块（付款/开票/保证金/采购申请）默认对所有登录用户开放。管理员账号拥有全部模块权限（侧栏财务部模块按 01–11 编号排列，工程部 12 采购申请排在其后），密码与登录二次验证请在右上角账号菜单中设置。<b>管理员为普通用户创建账号或重置密码时设置的均为初始密码，用户登录后须重新设置登录密码。</b></div></div>` +
+      `<div class="page-desc">管理员可新增普通用户，设置所属部门（可多选）与职务，并分配可访问模块及权限级别（全部 / 只浏览 / 只新增不可删除）；未开通的模块在侧栏隐藏且接口拒绝访问，审批模块默认对所有登录用户开放。管理员创建账号或重置密码时设置的均为<b>初始密码</b>，用户首次登录后须重新设置。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-users-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn primary" type="button" data-users-act="new">${ico('plus')}新增普通用户</button>` +

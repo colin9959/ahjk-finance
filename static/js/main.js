@@ -502,7 +502,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">设置</span>费用类型管理</div>` +
-      `<div class="page-desc">费用类型决定流水与报销在“汇总查询统计”中的归类：支出类类型归入四大类之一（公司管理费 / 项目费用 / 车辆费用 / 其它费用），收入类计入收入统计，资金往来类（往来、贷款、还贷款、报销）不计入收支合计。可新增自定义类型、修改名称或大类、停用被使用的类型。</div></div>` +
+      `<div class="page-desc">费用类型决定流水与报销在“汇总查询统计”中的归类：支出类归入四大类之一，收入类计入收入统计，资金往来类不计入收支合计。可新增自定义类型、修改名称或大类、停用被使用的类型。</div></div>` +
       `<div class="page-actions"><button class="btn primary" type="button" data-act="new-type">${ico('plus')}新增费用类型</button></div>` +
       `</div>` +
 

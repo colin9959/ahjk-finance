@@ -59,7 +59,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">01</span>项目编码库</div>` +
-      `<div class="page-desc">按项目编码表直接导入。项目编码用于销售发票的工程编号、报销登记以及回款统计；<b>同一账户下的所有公司共用同一份项目编码库</b>，任一公司新增、导入或修改后，其他公司立即可见可用；在销售发票中勾选项目编码后会自动带出工程名称。项目编码表按 <b>AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数</b>顺序排列；各模块选择项目编码的下拉框均可输入编码或名称模糊搜索。每个项目可在操作列「合同」中上传<b>合同扫描件</b>（按项目存放于 data/附件/合同/[项目编码-项目名称] 子文件夹，Docker / NAS 为 /data/附件/合同/[项目编码-项目名称]），支持预览、下载。</div></div>` +
+      `<div class="page-desc">按项目编码表导入，<b>所有公司共用同一份项目编码库</b>；编码按 AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数顺序排列，各模块选择项目编码的下拉框均支持编码 / 名称模糊搜索。项目可在「合同」列上传<b>合同扫描件</b>（存放于 data/附件/合同/[项目编码-项目名称]）。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn" type="button" data-act="records">${ico('clock')}导入/新增记录</button>` +
       (canAdd ? `<button class="btn" type="button" data-act="import">${ico('upload')}导入项目编码表</button>` : '') +
@@ -385,7 +385,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">05</span>发票查询统计</div>` +
-      `<div class="page-desc">导入进项成本发票与销售发票，支持 PDF 电子发票自动识别、税务局导出 Excel（全量发票查询导出结果）与原有发票台账 Excel 导入。销售发票可勾选项目编码自动带出工程名称、勾选有无合同；销售发票列表不显示已收金额与收款状态；回款流水对应到<b>项目</b>、不再对应到单张发票，项目回款情况请到“项目回款统计”查看与维护（详情抽屉只读展示所属项目的回款记录）。</div></div>` +
+      `<div class="page-desc">导入进项成本发票与销售发票，支持 PDF 电子发票自动识别、税务局导出 Excel 与原有发票台账导入。销售发票可勾选项目编码自动带出工程名称；回款流水对应到<b>项目</b>，请在“项目回款统计”查看与维护。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn" type="button" data-act="records">${ico('clock')}导入/新增记录</button>` +
       (canAdd ? `<button class="btn" type="button" data-act="pdf">${ico('receipt')}识别发票 PDF</button>` : '') +

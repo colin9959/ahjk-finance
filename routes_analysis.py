@@ -886,7 +886,20 @@ def _project_effective(conn, cid, invs, flows):
     return eff
 
 
-def _collection_data(conn, cid, date_from, date_to, q=""):
+# 项目回款统计支持排序的列（project_code 为字符串列，其余为数值列）
+COLLECTION_SORT_FIELDS = ("project_code", "contract_amount", "invoice_amount", "received_amount", "outstanding")
+
+
+def _collection_sort(sort, order):
+    """项目回款统计排序：默认按开票金额倒序（保持原有次序）；支持项目编码 / 合同金额 / 开票金额 / 已收金额 / 未收金额的正序、倒序。"""
+    field = sort if sort in COLLECTION_SORT_FIELDS else "invoice_amount"
+    direction = (order or "desc").lower()
+    if direction not in ("asc", "desc"):
+        direction = "desc"
+    return field, direction
+
+
+def _collection_data(conn, cid, date_from, date_to, q="", sort="", order=""):
     get_company_or_404(conn, cid)
     invs, flows = _all_out_invoices(conn, cid)
     eff = _project_effective(conn, cid, invs, flows)
@@ -959,7 +972,17 @@ def _collection_data(conn, cid, date_from, date_to, q=""):
             continue
         rows.append(row)
         included.add(code)
-    rows.sort(key=lambda x: (-x["invoice_amount"], -(x["outstanding"]), x["project_code"]))
+    sort_field, sort_dir = _collection_sort(sort, order)
+    desc = sort_dir == "desc"
+    if sort_field == "project_code":
+        rows.sort(key=lambda x: x["project_code"], reverse=desc)
+    elif sort_field == "invoice_amount" and desc:
+        # 默认排序（开票金额倒序）：保持原有次序（开票金额 → 未收金额 → 项目编码）
+        rows.sort(key=lambda x: (-x["invoice_amount"], -(x["outstanding"]), x["project_code"]))
+    elif desc:
+        rows.sort(key=lambda x: (-float(x.get(sort_field) or 0), x["project_code"]))
+    else:
+        rows.sort(key=lambda x: (float(x.get(sort_field) or 0), x["project_code"]))
 
     # 各公司分别统计（合并口径）：开票金额按销售发票所属公司归集；已收按到账流水所属公司归集，
     # 手工录入回款按所选「销售公司」归集；均与当前筛选项目范围、统计区间一致
@@ -1024,7 +1047,8 @@ def _collection_data(conn, cid, date_from, date_to, q=""):
     }
     return {"projects": rows, "summary": summary, "unassigned": unassigned, "companies": companies,
             "all_projects": {**stats, "": unassigned}, "invoices": invs, "pdata": pdata,
-            "effective": eff, "ignores": _collection_ignore_set(conn)}
+            "effective": eff, "ignores": _collection_ignore_set(conn),
+            "sort": sort_field, "order": sort_dir}
 
 
 @bp.get("/api/collections")
@@ -1034,10 +1058,13 @@ def api_collections():
         raise ValueError("缺少公司参数")
     date_from, date_to = range_args()
     q = clean_text(request.args.get("q") or request.args.get("code"))
+    sort = clean_text(request.args.get("sort"))
+    order = clean_text(request.args.get("order"))
     with db_session() as conn:
-        data = _collection_data(conn, cid, date_from, date_to, q)
+        data = _collection_data(conn, cid, date_from, date_to, q, sort, order)
     return jsonify(ok=True, projects=data["projects"], summary=data["summary"], unassigned=data["unassigned"],
-                   companies=data["companies"], date_from=date_from, date_to=date_to)
+                   companies=data["companies"], date_from=date_from, date_to=date_to,
+                   sort=data["sort"], order=data["order"])
 
 
 @bp.get("/api/collections/detail")
@@ -1395,8 +1422,10 @@ def api_export_collections():
         raise ValueError("缺少公司参数")
     date_from, date_to = range_args()
     q = clean_text(request.args.get("q") or request.args.get("code"))
+    sort = clean_text(request.args.get("sort"))
+    order = clean_text(request.args.get("order"))
     with db_session() as conn:
-        data = _collection_data(conn, cid, date_from, date_to, q)
+        data = _collection_data(conn, cid, date_from, date_to, q, sort, order)
         eff = data["effective"]
         pdata = data["pdata"]
         inv_rows = []

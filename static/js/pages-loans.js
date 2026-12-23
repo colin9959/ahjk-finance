@@ -87,7 +87,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">11</span>借账还款明细表</div>` +
-      `<div class="page-desc">借款、还款可直接从流水表搜索选择（借款选<b>转出</b>流水，还款选<b>转入</b>流水），也可手工录入。结息天数 = 本次还款日 − 该笔对应借款日期；产生利息 = 还款金额 × 年利率 × 天数 ÷ 365；利息合计、剩余借款合计按借款人合并统计；新增「<b>按年利率3%计算未还款金额截止今日已产生利息</b>」列：按先借先还冲减已还款本金后，剩余未还本金自借款日起按年利率 3% 计至今日。</div></div>` +
+      `<div class="page-desc">借款、还款可从流水表搜索选择（借款选<b>转出</b>流水，还款选<b>转入</b>流水）或手工录入。结息天数 = 本次还款日 − 对应借款日；产生利息 = 还款金额 × 年利率 × 天数 ÷ 365；按借款人合并统计，并按年利率 3% 计算剩余未还本金截至今日的利息。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +

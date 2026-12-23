@@ -56,7 +56,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">06</span>供应商库</div>` +
-      `<div class="page-desc">由进项成本发票的销售方建立供应商库；单位名称与流水表“交易方名称”自动关联，点击“对账”查看该单位的进项成本发票明细与流水记录（流水自动过滤类型为“往来”“工程款”的记录），支持手动查询流水关联到供应商（手动查询不屏蔽流水类型）；已手动关联的记录可取消关联并查看关联建议，名称自动匹配的记录也可直接取消关联（取消后不再自动匹配，只能手动查询流水重新关联）；“欠款金额”= 进项发票金额 − 流水支出 + 流水收入。表头「进项发票金额」「流水支出」「欠款金额」可点击切换正序 / 倒序排序。有支出流水但没有对应进项发票的交易方，单列在“无发票交易方”一栏。</div></div>` +
+      `<div class="page-desc">由进项成本发票的销售方建立，自动关联流水表交易方名称；点击“对账”查看发票明细与流水（自动过滤“往来”“工程款”类型），可手动关联流水或取消自动关联。“欠款金额”= 进项发票金额 − 流水支出 + 流水收入；表头可点击切换正序 / 倒序排序。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button></div>` +
       `</div>` +
       `<div class="toolbar" id="pt-filters">` +
@@ -101,7 +101,7 @@
 
     html +=
       `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot"></span>供应商单位</div>` +
-      `<div class="card-sub">由进项成本发票的销售方单位名称建立；按单位名称与流水表交易方名称自动关联（名称中的空格、标点及截断差异不影响匹配），对账时自动过滤“往来”“工程款”类型并可手动查询流水关联；「进项发票金额」「流水支出」「欠款金额」表头可点击切换正序 / 倒序排序；自动匹配的流水可取消关联，取消后不再自动匹配到该供应商</div></div>` +
+      `<div class="card-sub">按供应商单位汇总进项发票、流水与欠款；表头可点击切换正序 / 倒序排序</div></div>` +
       `<span class="badge outline">${entities.length} 家</span></div><div class="card-body flush">`;
     if (!entities.length) {
       html += emptyHtml('暂无供应商', '导入或新增进项成本发票后，销售方单位会自动进入供应商库。', '', 'building');
@@ -130,7 +130,7 @@
     // 无发票交易方
     html +=
       `<div class="card"><div class="card-head"><div><div class="card-title"><span class="dot" style="background:var(--gold)"></span>无发票交易方</div>` +
-      `<div class="card-sub">有支出流水、但没有对应进项发票销售方的交易方（按交易方名称与发票单位名称匹配，已匹配的不在此列；流水已过滤往来、工程款类型）</div></div>` +
+      `<div class="card-sub">有支出流水但无对应进项发票销售方的交易方（已过滤往来、工程款类型）</div></div>` +
       `<span class="badge gold">${noInv.length} 个 · 涉及支出流水 ¥${fmtNum(s.no_invoice_amount)}</span></div><div class="card-body flush">`;
     if (!noInv.length) {
       html += emptyHtml('没有无发票交易方', '统计区间内所有有支出流水的交易方都能匹配到进项发票销售方。', '', 'check');
@@ -455,10 +455,17 @@
   // ==========================================================================
   // 模块 06：项目回款统计
   // ==========================================================================
-  const cl = { filters: { date_from: '', date_to: '', q: '' }, data: null };
+  const CL_DEFAULT_SORT = { sort: 'invoice_amount', order: 'desc' };
+  const cl = { filters: { date_from: '', date_to: '', q: '', ...CL_DEFAULT_SORT }, data: null };
   let clSeq = 0;
 
-  function clReset() { cl.filters = { date_from: '', date_to: '', q: '' }; cl.data = null; }
+  function clReset() { cl.filters = { date_from: '', date_to: '', q: '', ...CL_DEFAULT_SORT }; cl.data = null; }
+
+  function clSortTh(label, field, cls) {
+    const active = cl.filters.sort === field;
+    const arrow = active ? (cl.filters.order === 'asc' ? '▲' : '▼') : '⇅';
+    return `<th class="${cls ? cls + ' ' : ''}sortable${active ? ' active' : ''}" data-sort="${field}" title="点击按${label}排序（正序 / 倒序切换）"><span class="sort-label">${label}</span><span class="sort-ico">${arrow}</span></th>`;
+  }
 
   async function renderCollections(container) {
     container.innerHTML = loadingHtml('正在加载项目回款统计…');
@@ -469,7 +476,7 @@
     const seq = ++clSeq;
     const f = cl.filters;
     let res;
-    try { res = await api('/api/collections' + qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q })); }
+    try { res = await api('/api/collections' + qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q, sort: f.sort, order: f.order })); }
     catch (e) { if (seq === clSeq) App.renderError(container, e); return; }
     if (seq !== clSeq) return;
     cl.data = res;
@@ -482,7 +489,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">07</span>项目回款统计</div>` +
-      `<div class="page-desc">按项目编码列出全部项目的开票统计（销售发票）与回款统计，<b>不区分公司、全部公司合并统计</b>：同一项目的开票信息合并多家销售公司，回款自动对应全部公司的收入流水；顶部除合并总计外，同时<b>按销售公司分别显示开票金额、已收、未收、回款率</b>（开票金额按销售发票所属公司归集，已收按到账流水所属公司 / 手工回款所选销售公司归集）。<b>回款流水对应到项目，不再对应到单张发票</b>：<b>已收金额</b>由三部分组成——①购买方单位名称与流水表交易方名称一致的收入流水<b>自动关联</b>（整笔计入所属项目，不拆分、不按发票金额封顶）；②在项目回款明细中“关联流水”<b>手动关联</b>的流水；③<b>手工录入</b>的回款记录（需选择<b>销售公司</b>，只记回款，不写流水表）。自动关联可取消，取消后该笔流水整笔退出自动匹配，可再通过“关联流水”手动关联。开票按开票日期、收款按收款日期落入统计区间；明细按附件模板并排展示「开票信息」（含销售公司名称）与「回款信息」。可单独输入某一项目编码查询。</div></div>` +
+      `<div class="page-desc">按项目编码汇总全部公司的开票与回款（<b>不区分公司、合并统计</b>），顶部同时按销售公司分别显示开票、已收、未收、回款率。已收金额 = 购买方与流水交易方一致<b>自动关联</b> + <b>手动关联</b>流水 + <b>手工录入</b>回款，自动关联可取消；开票按开票日期、收款按收款日期落入统计区间。表头可点击切换正序 / 倒序排序。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button></div>` +
       `</div>` +
       `<div class="toolbar" id="cl-filters">` +
@@ -494,7 +501,7 @@
       `<div id="cl-dyn"></div>`;
 
     container.querySelector('[data-act="export"]').addEventListener('click', () => {
-      const q = qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q });
+      const q = qs({ company_id: App.state.companyId, date_from: f.date_from, date_to: f.date_to, q: f.q, sort: f.sort, order: f.order });
       App.download('/api/export/collections' + q).catch((e) => toast(e.message, 'err'));
     });
     bindRange(container, cl.filters, () => { App.pagerReset('collections'); loadCollections(container, false); });
@@ -502,7 +509,7 @@
     qInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cl.filters.q = qInput.value.trim(); App.pagerReset('collections'); loadCollections(container, false); } });
     qInput.addEventListener('input', debounce(() => { cl.filters.q = qInput.value.trim(); App.pagerReset('collections'); loadCollections(container, false); }, 420));
     container.querySelector('[data-act="query"]').addEventListener('click', () => { cl.filters.q = qInput.value.trim(); App.pagerReset('collections'); loadCollections(container, false); });
-    container.querySelector('[data-act="reset"]').addEventListener('click', () => { cl.filters = { date_from: '', date_to: '', q: '' }; App.pagerReset('collections'); loadCollections(container, true); });
+    container.querySelector('[data-act="reset"]').addEventListener('click', () => { cl.filters = { date_from: '', date_to: '', q: '', ...CL_DEFAULT_SORT }; App.pagerReset('collections'); loadCollections(container, true); });
     paintCollectionsDyn(container);
   }
 
@@ -554,7 +561,7 @@
       const showUnRow = !q && un.invoice_count > 0;
       html +=
         `<div class="card"><div class="table-wrap"><table class="tbl">` +
-        `<thead><tr><th>项目编码</th><th>项目名称</th><th class="num">合同金额</th><th class="num">开票张数</th><th class="num">开票金额</th><th class="num">收款笔数</th><th class="num">已收金额</th><th class="num">未收金额</th><th>回款率</th><th class="right">操作</th></tr></thead><tbody>` +
+        `<thead><tr>${clSortTh('项目编码', 'project_code')}<th>项目名称</th>${clSortTh('合同金额', 'contract_amount', 'num')}<th class="num">开票张数</th>${clSortTh('开票金额', 'invoice_amount', 'num')}<th class="num">收款笔数</th>${clSortTh('已收金额', 'received_amount', 'num')}${clSortTh('未收金额', 'outstanding', 'num')}<th>回款率</th><th class="right">操作</th></tr></thead><tbody>` +
         pg.rows.map((r) =>
           `<tr class="clickable" data-code="${esc(r.project_code)}">` +
           `<td class="nowrap"><span class="badge ${r.library ? 'blue' : 'outline'} mono">${esc(r.project_code)}</span>${r.library ? '' : ' <span class="badge gold" title="该编码不在项目编码库中，来自销售发票的工程编号">库外</span>'}</td>` +
@@ -583,6 +590,13 @@
     }
     host.innerHTML = html;
     App.bindPager(host, 'collections', () => paintCollectionsDyn(container));
+    host.querySelectorAll('th[data-sort]').forEach((th) => th.addEventListener('click', () => {
+      const field = th.dataset.sort;
+      if (cl.filters.sort === field) cl.filters.order = cl.filters.order === 'desc' ? 'asc' : 'desc';
+      else { cl.filters.sort = field; cl.filters.order = 'desc'; }
+      App.pagerReset('collections');
+      loadCollections(container, false);
+    }));
 
     const unBtn = host.querySelector('[data-unassigned]');
     if (unBtn) unBtn.addEventListener('click', () => openCollectionDetail(container, '__unassigned__'));
@@ -668,7 +682,7 @@
           `<div><div class="k" style="font-size:12px;color:var(--faint)">未收金额</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:${outstanding > 0.005 ? '#b5432f' : 'var(--faint)'}">¥${fmtNum(outstanding)}</div><div class="small muted">开票金额 − 已收金额</div></div>` +
           `<div><div class="k" style="font-size:12px;color:var(--faint)">回款率</div><div class="v money" style="font-family:var(--num);font-size:20px;font-weight:700;color:#31443e">${(Number(s.collection_rate || 0) * 100).toFixed(2)}%</div><div class="small muted">${s.receipt_count || 0} 笔回款${Number(s.auto_amount || 0) > 0.005 ? ` · 自动匹配 ¥${fmtNum(s.auto_amount)}` : ''}</div></div>` +
           `</div>` +
-          `<div class="cl-detail-tip">已收金额 = 购买方与收入流水交易方一致<b>自动关联</b> + <b>手动关联</b>流水 + <b>手工录入</b>回款（按收款日期落入区间，不按发票金额封顶）；回款对应到<b>项目</b>，不区分公司合并统计。自动关联可“取消关联”，再通过“关联流水”手动关联；开票信息已标明<b>销售公司名称</b>，回款信息标明所属公司（手工回款为所选销售公司）。</div>`;
+          `<div class="cl-detail-tip">已收金额 = 购买方与流水交易方一致<b>自动关联</b> + <b>手动关联</b>流水 + <b>手工录入</b>回款（按收款日期落入区间，不按发票金额封顶）；回款按<b>项目</b>归属、不区分公司合并统计。自动关联可“取消关联”后再手动关联。</div>`;
 
         const invRows = invs.length
           ? invs.map((iv) =>
@@ -930,7 +944,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">09</span>保证金查询</div>` +
-      `<div class="page-desc">自动从流水表筛选<b>类型为“往来”、明细中包含“保证金”的支出流水</b>生成保证金统计表；交易方名称相同且金额相同的收入流水自动归为退回记录。每笔保证金可维护<b>项目名称</b>和<b>退回记录</b>（支持从流水表中查询勾选确认）。上方自动列出未退回保证金明细（序号、项目名称、交易方名称、保证金金额、待退回金额），下方为保证金统计表。</div></div>` +
+      `<div class="page-desc">自动筛选流水表中<b>类型为“往来”、明细含“保证金”的支出流水</b>生成统计；交易方名称与金额相同的收入流水自动归为退回记录，可维护项目名称与退回记录（支持从流水表查询勾选确认）。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button></div>` +
       `</div>` +
       `<div class="toolbar" id="dp-filters">` +
@@ -1254,7 +1268,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">03</span>报销登记</div>` +
-      `<div class="page-desc">支持从日常流水表的“报销”工作表导入，也可逐笔登记。记录日期、支付对象、支付金额、项目编码、项目名称、报销内容、类型、支付方式、支付日期、备注；<b>类型</b>决定该笔报销在“汇总查询统计”中归入哪个费用小类。统计区间按支付日期归属，未填支付日期时按报销日期。可按<b>项目编码</b>筛选某个项目的全部报销费用；上方为<b>报销明细</b>，下方“按项目汇总报销费用”会随日期/类型条件实时汇总。</div></div>` +
+      `<div class="page-desc">支持从日常流水表的“报销”工作表导入或逐笔登记；<b>类型</b>决定该笔报销在“汇总查询统计”中的归入小类。统计区间按支付日期（未填则按报销日期）归属，可按项目编码筛选，下方按项目汇总报销费用。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn" type="button" data-act="records">${ico('clock')}导入/新增记录</button>` +
       (canAdd ? `<button class="btn" type="button" data-act="import">${ico('upload')}导入报销数据</button>` : '') +
@@ -1705,7 +1719,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">12</span>汇总查询统计</div>` +
-      `<div class="page-desc">按时间区间将支出小类汇总为四大类：<b>公司管理费</b>（办公用费、资质办理费、标书费、办公差旅费、公司业务费、员工福利费、工资、社保、税款缴纳）、<b>项目费用</b>（材料费、劳务费、招标费、项目管理费、项目业务费、预缴税款）、<b>车辆费用</b>（车辆款、车辆保险费、保养维修、加油卡充值）、<b>其它费用</b>（手续费、融资费）；收入统计：利息、工程款、退税退款、标书费收入。报销登记按费用类型并入对应小类。支持勾选多家公司合计汇总。</div></div>` +
+      `<div class="page-desc">按时间区间将支出小类汇总为四大类：<b>公司管理费、项目费用、车辆费用、其它费用</b>（收入统计含利息、工程款、退税退款、标书费收入）；报销登记按费用类型并入对应小类，支持勾选多家公司合计汇总。</div></div>` +
       `<div class="page-actions"><button class="btn gold" type="button" data-act="export">${ico('download')}导出统计表</button></div>` +
       `</div>` +
       `<div class="toolbar" id="sm-filters">` +

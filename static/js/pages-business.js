@@ -65,7 +65,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">业务部</span>合作项目结算</div>` +
-      `<div class="page-desc">按项目编码建立独立结算台账：开票信息、回款信息、成本发票明细、支付明细、收费情况明细。开票与成本票支持电子发票识别导入或手动录入，<b>数据独立保存，不写入财务部发票查询统计</b>；可按项目编号查询，并导出与《合作项目结算》同版式的 Excel。列表中「进项税差额」「成本票差额」为正数时加粗标红，为负数时显示普通黑色。</div></div>` +
+      `<div class="page-desc">按项目编码建立独立结算台账（开票、回款、成本发票、支付、收费情况），<b>数据独立保存，不写入发票查询统计</b>；支持电子发票识别导入或手动录入，可按项目编号查询并导出同版式 Excel。「进项税差额」「成本票差额」为正数时加粗标红。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn gold" type="button" data-act="export-all">${ico('download')}导出${state.query ? '当前查询' : '全部'}</button>` +

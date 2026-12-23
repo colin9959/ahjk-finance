@@ -64,7 +64,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">业务部</span>招投标一览表</div>` +
-      `<div class="page-desc">按《招投标一览表》原版格式登记投标项目：日期、时间、项目名称、区域、业主单位、控制价、中标价、是否参与、投标单位、中标单位及拟投标费用（报名费 / 保函费 / 标书费 / 资质费）。支持按区域、业主单位、投标单位、中标单位筛选，支持导入原格式表格、导入招标公告（上传 PDF / 粘贴正文 / 网址抓取，自动识别开标时间、控制价等）与按原表版式导出 Excel。是否参与选择“是”的项目，开标前 3 天内临期、4–10 天临近会在首页概览提醒。</div></div>` +
+      `<div class="page-desc">按《招投标一览表》原版格式登记投标项目，支持按区域、业主单位、投标 / 中标单位筛选，支持导入原格式表格、导入招标公告（PDF / 粘贴正文 / 网址抓取）及按原表版式导出 Excel。是否参与选择“是”的项目，开标前 3 天临期、4–10 天临近会在首页概览提醒。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn soft" type="button" data-act="refresh">${ico('refresh')}刷新</button>` +
       `<button class="btn gold" type="button" data-act="export">${ico('download')}导出 Excel</button>` +
