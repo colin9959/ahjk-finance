@@ -17,6 +17,7 @@ from urllib.parse import quote
 from flask import Blueprint, current_app, jsonify, request, send_file, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import crypto_store
 from db import DB_PATH, db_session, now_str
 
 bp = Blueprint("auth", __name__)
@@ -376,8 +377,15 @@ def _norm_code(code):
 
 
 def _verify_totp(secret, code):
-    """校验 6 位动态验证码（允许 ±TOTP_WINDOW 个时间步误差）。"""
+    """校验 6 位动态验证码（允许 ±TOTP_WINDOW 个时间步误差）。
+
+    v2.0.0：数据库中的 TOTP 密钥为 AES-GCM 密文（enc:v1: 前缀），此处先解密；兼容旧明文。
+    """
     code = _norm_code(code)
+    try:
+        secret = crypto_store.decrypt_secret(secret or "")
+    except Exception:
+        return False
     if not secret or not re.fullmatch(r"\d{%d}" % TOTP_DIGITS, code):
         return False
     for step in range(-TOTP_WINDOW, TOTP_WINDOW + 1):
@@ -1030,7 +1038,7 @@ def auth_totp_setup():
         secret = _b32_secret()
         conn.execute(
             "UPDATE users SET totp_pending_secret=?, updated_at=? WHERE id=?",
-            (secret, now_str(), me["id"]),
+            (crypto_store.encrypt_secret(secret), now_str(), me["id"]),
         )
         uri = _otpauth_uri(me["username"], secret)
         qr_svg = _qr_svg(uri)
@@ -1063,7 +1071,7 @@ def auth_totp_enable():
         hashes = [_recovery_hash(c) for c in codes]
         conn.execute(
             "UPDATE users SET totp_secret=?, totp_pending_secret='', totp_enabled=1, totp_recovery=?, updated_at=? WHERE id=?",
-            (pending, json.dumps(hashes), now_str(), me["id"]),
+            (crypto_store.encrypt_secret(pending), json.dumps(hashes), now_str(), me["id"]),
         )
     return jsonify(ok=True, enabled=True, recovery_codes=codes)
 
@@ -1294,13 +1302,19 @@ def api_user_delete(uid):
     return jsonify(ok=True)
 
 
-def ensure_session_secret(conn):
-    """读取或生成会话签名密钥（存于 app_meta，随数据库文件一起保存）。"""
-    row = conn.execute("SELECT value FROM app_meta WHERE key='session_secret'").fetchone()
-    if row and row["value"]:
-        return row["value"]
-    secret = secrets.token_hex(32)
-    conn.execute("INSERT OR REPLACE INTO app_meta(key, value) VALUES ('session_secret', ?)", (secret,))
+def ensure_session_secret(conn=None):
+    """读取或生成会话签名密钥（v2.0.0 起移出数据库：独立文件 data/.session_key，或 FINANCE_SESSION_SECRET）。
+
+    - 文件/环境变量都没有时自动生成写入文件（权限 600）；
+    - 旧版存在 app_meta.session_secret 的值会被清理（该值曾可被伪造管理员会话，不可再使用），
+      升级后所有人需重新登录一次。
+    """
+    secret = crypto_store.load_or_create_session_secret(DB_PATH)
+    if conn is not None:
+        try:
+            conn.execute("DELETE FROM app_meta WHERE key='session_secret'")
+        except Exception:
+            pass
     return secret
 
 

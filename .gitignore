@@ -6,6 +6,11 @@ backup/
 *.db-shm
 *.sqlite
 *.sqlite3
+*.dbkey
+.dbkey
+.session_key
+*.enc_tmp
+*.encrypted
 
 # 本地构建 / 打包产物
 *.exe

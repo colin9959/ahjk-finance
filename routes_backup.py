@@ -12,7 +12,6 @@ import json
 import os
 import re
 import socket
-import sqlite3
 import threading
 import time
 import urllib.error
@@ -24,6 +23,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, request
 
+import crypto_store
 from db import DB_PATH, db_session, now_str
 
 bp = Blueprint("backup", __name__)
@@ -568,9 +568,11 @@ def run_backup(trigger="auto"):
             final = local_dir / f"finance_{ts}_{seq}.db"
             seq += 1
         tmp = local_dir / (final.name + ".tmp")
-        src = sqlite3.connect(str(DB_PATH), timeout=30)
+        # v2.0.0：备份用加密连接做在线快照（同密钥），备份文件保持 SQLCipher 密文
+        key = crypto_store.get_active_key()
+        src = crypto_store.connect_encrypted(DB_PATH, key, timeout=30)
         try:
-            dst = sqlite3.connect(str(tmp))
+            dst = crypto_store.connect_encrypted(tmp, key, timeout=30)
             try:
                 src.backup(dst)
             finally:

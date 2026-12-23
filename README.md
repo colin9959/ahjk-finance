@@ -1,11 +1,11 @@
 # 安徽交科 · 企业自用办公系统（NAS / Docker 版）
 
-基于 **Flask + SQLite** 的企业自用财务 / 办公台账软件，以 Docker 容器方式运行在飞牛 fnOS / Linux 服务器 / 任意支持 Docker 的主机上，浏览器访问。按 **财务部 / 工程部 / 业务部 / 综合部** 分组组织功能，支持一家或多家公司、每家公司多个银行账户分别建账；普通用户可设置**部门（综合部 / 财务部 / 采购部 / 工程部 / 经营部，可多选）与自定义职务**，并按模块分配**权限级别（全部 / 只浏览 / 只新增不可删除）**；普通用户由管理员设置的密码为**初始密码**，首次登录（或管理员重置密码后）须重新设置登录密码，忘记密码可在登录页提交申请由管理员重置。管理员可开启**登录二次验证（TOTP 动态码 + 一次性恢复码）**；手机浏览器访问时自动切换为**手机版布局**，首页着重显示「待我审批」「我的待办」「主要提醒事项」。内置**审批模块**（付款申请、开票申请、保证金申请、采购申请：逐人审批、退回重提、审批通过后推送待办办理上传回单 / 发票 / 收货单，采购申请由申请人完成「上传收货单（可选）-填写收货时间-点击确认收货」，并支持打印、导出 PDF / Excel）。数据只保存在自己的 `data/finance.db` 里（证书扫描件、合同扫描件及审批附件保存在同级的 `data/附件/`），不联网、不上传。
+基于 **Flask + SQLite（v2.0 起为 SQLCipher 4 全库加密）** 的企业自用财务 / 办公台账软件，以 Docker 容器方式运行在飞牛 fnOS / Linux 服务器 / 任意支持 Docker 的主机上，浏览器访问。按 **财务部 / 工程部 / 业务部 / 综合部** 分组组织功能，支持一家或多家公司、每家公司多个银行账户分别建账；普通用户可设置**部门（综合部 / 财务部 / 采购部 / 工程部 / 经营部，可多选）与自定义职务**，并按模块分配**权限级别（全部 / 只浏览 / 只新增不可删除）**；普通用户由管理员设置的密码为**初始密码**，首次登录（或管理员重置密码后）须重新设置登录密码，忘记密码可在登录页提交申请由管理员重置。管理员可开启**登录二次验证（TOTP 动态码 + 一次性恢复码）**；手机浏览器访问时自动切换为**手机版布局**，首页着重显示「待我审批」「我的待办」「主要提醒事项」。内置**审批模块**（付款申请、开票申请、保证金申请、采购申请：逐人审批、退回重提、审批通过后推送待办办理上传回单 / 发票 / 收货单，采购申请由申请人完成「上传收货单（可选）-填写收货时间-点击确认收货」，并支持打印、导出 PDF / Excel）。数据库 `data/finance.db` 为 **SQLCipher 4 全库加密**文件（密钥存放在 `data/.dbkey`，丢失无法恢复；会话密钥在 `data/.session_key`），证书扫描件、合同扫描件及审批附件仍为明文保存在同级的 `data/附件/`，不联网、不上传。
 
 镜像由 GitHub Actions 自动构建并发布：
 
 - `ghcr.io/colin9959/ahjk-finance:latest`（最新版）
-- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `1.4.5`，对应每次发布）
+- `ghcr.io/colin9959/ahjk-finance:<版本号>`（如 `2.0.0`，对应每次发布）
 
 每个版本的更新内容见 [Releases](https://github.com/colin9959/ahjk-finance/releases) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
@@ -67,7 +67,8 @@
 | 登录二次验证（2FA） | 管理员专属（右上角账号菜单「登录二次验证」）。开启后管理员登录分两步：密码通过后输入手机验证器（微信 / 支付宝 / Google Authenticator 等 TOTP 应用）的 6 位动态码（30 秒刷新，±1 步容差）或一枚一次性恢复码（开启时一次性展示 8 个，可重新生成）才能进入系统；可关闭或重新绑定。手机丢失且恢复码用完时，用 `python app.py --reset-password` 重置管理员账号与密码后二次验证同时关闭 |
 | 审批流程设置 | 管理员专属（在各审批页右上角）。按申请类型（付款申请 / 开票申请 / 保证金申请 / 采购申请）自定义多级审批步骤（节点名称 + 审批人，最多 10 级）；审批中还可调整后续审批人 |
 | 费用类型管理 | 管理员专属，自定义收入/支出/资金往来类型 |
-| 自动备份 | 自定义周期、保留份数，并支持上传到自己的 WebDAV |
+| 自动备份 | 自定义周期、保留份数，并支持上传到自己的 WebDAV（v2.0 起备份文件同为主密钥加密的密文库） |
+| 数据加密与密钥 | v2.0 起数据库全库加密（SQLCipher 4）：首次启动自动把明文旧库迁移为密文并留存明文快照 `data/backup/finance_pre_encrypt_*.db`；已加密库缺少 / 填错密钥时拒绝启动（退出码 2），不会新建空库；启动日志与 `/api/health` 显示加密状态。密钥默认在 `data/.dbkey`（可用 `FINANCE_DB_KEY` / `FINANCE_DB_KEY_FILE` 覆盖），会话签名密钥在 `data/.session_key`，管理员二次验证（TOTP）密钥由主密钥派生的子密钥加密存储。运维命令：`python app.py --set-db-key` 生成密钥文件、`python app.py --rekey` 更换密钥（先自动做加密备份） |
 
 所有模块均支持按时间区间导出 Excel（流水表、合作项目结算表、仓管台账、证书统计均按对应格式导出）。
 
@@ -89,7 +90,9 @@ sudo docker compose pull
 sudo docker compose up -d
 ```
 
-首次启动自动在 `data/` 下建空库，打开 `http://<主机IP>:8765`，首次访问进入「初始化管理员」页面：管理员用户名可自定义（留空默认 `安徽交科`），并设置登录密码；已有账本（含从旧版本升级的）沿用原管理员账号密码，直接登录即可。
+首次启动自动在 `data/` 下建空库并生成密钥文件 `data/.dbkey`、会话密钥 `data/.session_key`（权限 600），打开 `http://<主机IP>:8765`，首次访问进入「初始化管理员」页面：管理员用户名可自定义（留空默认 `安徽交科`），并设置登录密码；已有账本（含从旧版本升级的）沿用原管理员账号密码，直接登录即可。
+
+从 v1.4.x 及更早版本升级到 v2.0.0：首次启动会自动把明文库迁移为密文库（WAL checkpoint → 加密导出 → 完整性 / 行数校验 → 原明文留存 `data/backup/finance_pre_encrypt_*.db` → 原子替换），无需手工操作；升级后**所有用户需重新登录一次**；升级前请先备份整个 `data/` 目录（含隐藏文件）。
 
 也可以不用 compose：
 
@@ -98,24 +101,33 @@ sudo docker run -d --name ahjk-finance --restart unless-stopped \
   -p 8765:8765 \
   -e TZ=Asia/Shanghai -e FINANCE_HOST=0.0.0.0 -e FINANCE_PORT=8765 -e FINANCE_NO_BROWSER=1 \
   -e FINANCE_DB=/data/finance.db -e FINANCE_THREADS=8 -e FINANCE_TRUST_PROXY=1 \
+  -e FINANCE_DB_KEY_FILE=/data/.dbkey -e FINANCE_SESSION_KEY_FILE=/data/.session_key \
   -v /vol1/1000/docker/ahjk-finance/data:/data \
   ghcr.io/colin9959/ahjk-finance:latest
 ```
 
 ### 3. 升级
 
-只需重新拉取镜像并重建容器，账本数据在 `data/` 里不受影响：
+只需重新拉取镜像并重建容器，账本数据在 `data/` 里不受影响（**`data/.dbkey` 与 `data/.session_key` 是隐藏文件，备份 / 迁移整个 `data/` 时别漏掉**）：
 
 ```bash
 sudo docker compose pull
 sudo docker compose up -d
 ```
 
-想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `1.4.5`）。
+想锁定版本可把 `docker-compose.yml` 里的 `latest` 改成版本号 tag（如 `2.0.0`）。从 v1.4.x 升级到 v2.0.0 前请先备份 `data/`；升级后旧版镜像无法打开加密库，回滚需用 `data/backup/finance_pre_encrypt_*.db` 换回主库并删除 `-wal` / `-shm` 后再启动旧版镜像。
 
 ## 版本更新记录
 
-每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v1.4.5** 的更新要点：
+每次发布的更新说明都会同时写入 GitHub Releases 与 [`CHANGELOG.md`](CHANGELOG.md)。当前版本 **v2.0.0** 的更新要点：
+
+1. **数据库全库加密（SQLCipher 4）**：`data/finance.db`（含 `-wal` / `-shm`、软件内自动备份、WebDAV 上传的备份）落盘即密文，文件被拷走用任何 SQLite 工具都打不开；表结构、SQL、业务接口、导出 Excel 均不变。
+2. **明文旧库自动迁移**：升级后首次启动自动检测明文库并迁移为密文库（完整性校验 + 逐表行数比对，原明文留存 `data/backup/finance_pre_encrypt_*.db`，失败不改原库）；升级后所有用户需重新登录一次。**密钥缺失或错误时拒绝启动（退出码 2）**，不会自动生成新密钥、不建空库。
+3. **账号安全加固**：会话签名密钥从数据库（`app_meta.session_secret`）移出到 `data/.session_key`（或 `FINANCE_SESSION_SECRET`），启动时清理旧值；管理员二次验证（TOTP）密钥改为 AES-256-GCM 密文存储，存量明文启动时自动加密。
+4. **密钥管理**：256 位密钥默认保存于 `data/.dbkey`（权限 600，可用 `FINANCE_DB_KEY` / `FINANCE_DB_KEY_FILE` 覆盖）；新增 `python app.py --set-db-key`（生成密钥文件，不覆盖已有密钥）与 `python app.py --rekey`（更换密钥，先自动做加密备份）。**密钥丢失 = 数据永久无法打开，请把 `.dbkey` 单独备份到不同位置。**
+5. **其他**：`/api/health` 增加 `"encrypted": true`；`nas/backup.sh` 改为加密连接在线备份（备份保持密文）；附件 `data/附件/` 本版不加密（另开 V2.1 评估）；依赖新增 `sqlcipher3==0.7.0`、`cryptography>=42`。
+
+v1.4.5 更新要点：
 
 1. **项目回款统计默认按项目编码升序**：排列规则与项目编码库一致（`AHJK` 开头优先，其后字母前缀 A→B→C、年份、尾数升序，库外编码排最后）；首次打开与「重置」恢复默认均按此顺序，表头点击排序与导出跟随不变。
 2. **项目回款统计不列入 AHJK001**：列表、统计卡、各公司回款情况、搜索、明细与导出 Excel 均不再包含 AHJK001 的合同、发票与回款（未分配照常显示），其他模块不受影响。
@@ -162,12 +174,13 @@ sudo docker build -t ahjk-finance:local .
 
 ## 数据与备份
 
-- 唯一数据文件：`data/finance.db`（SQLite，WAL 模式下同目录会有 `finance.db-wal` / `finance.db-shm`）。
-- 扫描件与审批附件（可选）：`data/附件/合同/[项目编码-项目名称]`、`data/附件/证书/企业资料/[证书名称]`、`data/附件/证书/人员证书/[姓名]/[证书名称]`、`data/附件/财务/[项目编码]/付款`（回单再进 `回单/[当天日期]`）、`data/附件/财务/[项目编码]/开票/[当天日期]`、`data/附件/财务/保证金/[项目名称]/[当天日期]`、`data/附件/采购/[项目编码]/[采购内容]`（收货单再进 `收货单/[当天日期]`）（Docker 内 `/data/附件/…`），首次上传时自动创建；整目录拷贝 `data/` 即可随数据库一起备份迁移（软件内自动备份只备份数据库文件，不含附件）。
-- **本仓库不包含任何业务数据**：`.gitignore` 已排除 `data/`、`*.db`、`backup/` 等；请勿把账本库、发票、流水或其他真实数据提交到公开仓库。
-- 软件内「自动备份」（右上角账号菜单）支持自定义周期与保留份数，并可上传到自己的 WebDAV；备份保存在 `data/backup/`。
-- 也可用 `nas/backup.sh`（SQLite 备份 API）在线备份：`sudo sh nas/backup.sh`。
-- 恢复：停容器 → 备份文件放回 `data/finance.db` → 删除旧 `-wal` / `-shm` → 启动。
+- 唯一数据文件：`data/finance.db`（v2.0 起为 **SQLCipher 4 全库加密**文件，WAL 模式下同目录会有 `finance.db-wal` / `finance.db-shm`）。
+- **数据加密与密钥（v2.0 起必读）**：密钥文件 `data/.dbkey`（一行 64 位十六进制，256-bit，权限 600）由首次启动自动生成，也可用环境变量 `FINANCE_DB_KEY` 或 `FINANCE_DB_KEY_FILE` 指定；会话签名密钥在 `data/.session_key`。整目录备份 / 迁移 `data/` 时请包含这两个隐藏文件；**离开原机的数据库备份必须与 `.dbkey` 分开保管，密钥丢失后数据无法恢复**。更换密钥用 `python app.py --rekey`（先自动备份 `data/backup/finance_rekey_*.db`）。
+- 升级 / 附件说明：附件（`data/附件/`）本版仍为明文文件，整目录拷贝 `data/` 即可随数据库一起备份迁移（软件内自动备份与 `nas/backup.sh` 只备份数据库文件，不含附件）。
+- **本仓库不包含任何业务数据**：`.gitignore` 已排除 `data/`、`*.db`、`*.dbkey`、`.session_key`、`backup/` 等；请勿把账本库、密钥文件、发票、流水或其他真实数据提交到公开仓库。
+- 软件内「自动备份」（右上角账号菜单）支持自定义周期与保留份数，并可上传到自己的 WebDAV；备份保存在 `data/backup/`，备份文件为同主密钥加密的密文库，可用同一 `.dbkey` 恢复；首次升级迁移留存的明文快照 `finance_pre_encrypt_*.db` 观察稳定后可自行删除。
+- 也可用 `nas/backup.sh` 在线备份（加密连接，备份保持密文）：`sudo sh nas/backup.sh`。
+- 恢复：停容器 → 备份文件放回 `data/finance.db` → 删除旧 `-wal` / `-shm` → 确认同目录有与之匹配的 `data/.dbkey` → 启动。
 
 ## 环境变量
 
@@ -179,6 +192,10 @@ sudo docker build -t ahjk-finance:local .
 | `FINANCE_NO_BROWSER` | 未设置 | 设为 `1` 时不自动打开浏览器（容器内固定） |
 | `FINANCE_THREADS` | `8` | waitress 工作线程数 |
 | `FINANCE_TRUST_PROXY` | 未设置 | 设为 `1` 时信任反向代理头（lucky 等 https 反代） |
+| `FINANCE_DB_KEY_FILE` | `/data/.dbkey`（容器内） | 数据库密钥文件路径（v2.0 起，一行 64 位 hex，权限建议 600） |
+| `FINANCE_DB_KEY` | 未设置 | 直接以环境变量提供数据库密钥（64 位 hex），优先于密钥文件 |
+| `FINANCE_SESSION_KEY_FILE` | `/data/.session_key`（容器内） | 会话签名密钥文件路径（v2.0 起，缺失时自动生成） |
+| `FINANCE_SESSION_SECRET` | 未设置 | 直接以环境变量提供会话签名密钥，优先于密钥文件 |
 
 ## 使用说明
 
@@ -189,5 +206,7 @@ sudo docker build -t ahjk-finance:local .
 ## 安全提示
 
 - 不要把 8765 端口直接映射到公网；外网访问请走反向代理 + https。
+- **v2.0 起数据库全库加密**：`data/finance.db` 及随之产生的备份文件离开主机后无法在无密钥情况下打开；请妥善保管 `data/.dbkey`（离线另存一份）并限制 `data/` 目录访问权限。`data/附件/`、导出的 Excel 仍为明文文件。
+- **升级后请尽快修改管理员与各用户密码**：明文时期的旧备份（`data/backup/finance_pre_encrypt_*.db` 等）仍是明文，暴露风险等同于升级前，请限制访问或在确认稳定后按需清理。
 - 管理员与普通用户的密码均以加盐哈希保存在数据库中，不存明文；普通用户忘记密码可在登录页「忘记密码？」提交申请，由管理员在用户设置中重置为新的初始密码（用户登录后需再次重新设置）；管理员可在账号菜单开启**登录二次验证（TOTP）**；管理员密码可在部署目录执行 `sudo docker compose exec finance python app.py --reset-password` 重置（会清空所有账号含普通用户并同时关闭二次验证，之后重新初始化管理员，不影响业务数据）。
 - 登录状态 Cookie 默认保持 30 天；开启登录二次验证后，管理员登录需先通过动态码 / 恢复码验证才会建立正式会话（验证前业务接口均返回 401）。

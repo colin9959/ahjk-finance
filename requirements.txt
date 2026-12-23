@@ -6,3 +6,6 @@ pypdf>=4.0
 waitress>=3.0
 reportlab>=4.0
 segno>=1.5
+# v2.0.0：SQLCipher 数据库全库加密 + 敏感字段 AES-GCM 加密
+sqlcipher3==0.7.0
+cryptography>=42

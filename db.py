@@ -1,11 +1,15 @@
 # -*- coding: utf-8 -*-
-"""SQLite 数据访问与建库逻辑。"""
+"""SQLCipher 加密数据库访问与建库逻辑（v2.0.0 起全库加密）。"""
 import os
-import sqlite3
 import sys
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+
+# v2.0.0：使用 SQLCipher 驱动（DB-API 2.0 兼容 sqlite3），表结构/SQL/事务写法不变
+from sqlcipher3 import dbapi2 as sqlite3
+
+import crypto_store
 
 
 def app_base_dir() -> Path:
@@ -748,14 +752,19 @@ _wal_ready = False
 
 
 def connect() -> sqlite3.Connection:
-    """打开数据库连接。
+    """打开加密数据库连接（SQLCipher 4，密钥来自 crypto_store）。
 
+    - 首次打开明文旧库：自动迁移为加密库（见 crypto_store.migrate_plaintext_db）；
+    - 密钥缺失/错误：抛 crypto_store.CryptoError，绝不建空库；
     - busy_timeout：多用户/多线程同时写入时等待而不是立刻报 database is locked
     - WAL 日志模式：读写并发更友好（NAS 多端同时访问场景）
     """
     global _wal_ready
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH), timeout=20)
+    info = crypto_store.ensure_ready(DB_PATH)
+    key = info["key"]
+    crypto_store.set_active_key(key)
+    conn = crypto_store.connect_encrypted(DB_PATH, key, timeout=20)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 20000")
@@ -1048,6 +1057,27 @@ def migrate_flow_ignore_fp_v143(conn: sqlite3.Connection):
                 conn.execute(f"UPDATE {t} SET flow_fp=? WHERE id=?", (flow_fingerprint(tx), r["id"]))
 
 
+def migrate_totp_secrets_v200(conn: sqlite3.Connection):
+    """v2.0.0：TOTP 密钥加密存储（AES-256-GCM，enc:v1: 前缀），存量明文幂等加密。
+
+    - 已加密的值保持不变；空值保持空串；明文（旧版）加密后写回。
+    """
+    try:
+        rows = conn.execute("SELECT id, totp_secret, totp_pending_secret FROM users").fetchall()
+    except Exception:
+        return
+    for r in rows:
+        sec = r["totp_secret"] or ""
+        pend = r["totp_pending_secret"] or ""
+        nsec = crypto_store.encrypt_secret(sec)
+        npend = crypto_store.encrypt_secret(pend)
+        if nsec != sec or npend != pend:
+            conn.execute(
+                "UPDATE users SET totp_secret=?, totp_pending_secret=? WHERE id=?",
+                (nsec, npend, r["id"]),
+            )
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
@@ -1060,6 +1090,7 @@ def init_schema(conn: sqlite3.Connection):
     migrate_totp_v139(conn)
     migrate_collection_v142(conn)
     migrate_flow_ignore_fp_v143(conn)
+    migrate_totp_secrets_v200(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

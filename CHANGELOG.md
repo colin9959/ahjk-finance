@@ -4,6 +4,33 @@
 
 写法约定：每个版本以 `## vX.Y.Z（日期）` 开头，正文用列表列出更新内容；发版前先在此补充当前版本章节。
 
+## v2.0.0（2026-12-23）
+
+**一、数据库全库加密（SQLCipher 4，落盘即密文）**
+
+- `data/finance.db`（含 `-wal`/`-shm`、软件内自动备份、WebDAV 上传的备份）改为 **SQLCipher 4 全库加密**（页级 AES-256-CBC + HMAC-SHA512）：文件被拷走用任何 SQLite 工具都打不开、看不到明细；表结构、SQL、索引、触发器、WAL 模式、业务接口、导出 Excel 均不变。
+- 首次启动（v2.0.0 升级）自动识别明文旧库并迁移：WAL checkpoint → `sqlcipher_export` 导出加密临时库 → `integrity_check` + 逐表行数/自增序列校验 → 原明文库留存为 `data/backup/finance_pre_encrypt_YYYYMMDD_HHMMSS.db` → 原子替换主库 → 写 `data/.encrypted` 标记；迁移失败不改动原库。
+- 启动时若遇到**已加密库但密钥缺失 / 密钥错误**，明确报错并以退出码 2 拒绝启动，绝不自动生成新密钥、不建空库、不写入数据库。
+- `/api/health` 增加 `"encrypted": true`；启动日志打印加密状态、密钥指纹（仅 sha256 前 8 位）与密钥来源，不打印密钥本身。
+
+**二、账号安全加固（同版）**
+
+- **会话签名密钥移出数据库**：不再存在 `app_meta.session_secret`（旧版拿到 DB 可伪造管理员 Cookie 绕过密码与二次验证），改存独立文件 `data/.session_key`（权限 600，或环境变量 `FINANCE_SESSION_SECRET`）；启动时自动清理旧 `app_meta.session_secret`。**升级后所有用户需重新登录一次**（旧 Cookie 失效）。
+- **TOTP 密钥加密存储**：`users.totp_secret` / `totp_pending_secret` 改为由主密钥派生子密钥的 AES-256-GCM 密文（`enc:v1:` 前缀），启动时幂等加密存量明文；登录二次验证、绑定、关闭、恢复码流程不变，恢复码仍为加盐哈希。
+
+**三、密钥管理**
+
+- 数据库密钥为 256-bit 随机串（64 位十六进制），存放优先级：环境变量 `FINANCE_DB_KEY` > 密钥文件 `FINANCE_DB_KEY_FILE`（默认 `data/.dbkey`，600）；`data/.dbkey` 与 `data/.session_key` 位于 `data/` 内，随整目录备份/迁移自动携带（`data/` 下隐藏文件别漏拷）。
+- 新增运维命令：`python app.py --set-db-key`（生成密钥文件；已有密钥不覆盖，已加密库缺密钥时拒绝生成）、`python app.py --rekey`（更换密钥：先自动做加密备份 `data/backup/finance_rekey_*.db`，再 `PRAGMA rekey` 并用新密钥校验，最后更新密钥文件；支持 `--new-key <64位hex>` 指定新密钥）。
+- **密钥丢失 = 数据永久无法打开**：请把 `data/.dbkey` 单独备份到与数据库备份不同的位置（详见 `使用说明.md`「数据加密与密钥」）。
+
+**四、部署与升级**
+
+- 依赖新增 `sqlcipher3==0.7.0`、`cryptography>=42`；Dockerfile 打包清单新增 `crypto_store.py`，新增环境变量 `FINANCE_DB_KEY_FILE=/data/.dbkey`、`FINANCE_SESSION_KEY_FILE=/data/.session_key`（`docker-compose.yml` / `nas/docker-compose.nas.yml` 已同步）。
+- `nas/backup.sh` 改为加密连接做在线备份（备份保持密文）；NAS 安装包构建脚本与 `publish_github.py` 同步支持加密库与 `crypto_store.py`。
+- 本版**不加密附件文件**（`data/附件/` 证书、合同、回单、图标仍为明文，另开 V2.1 评估）；导出的 Excel 仍为明文文件。
+- 升级后旧版镜像无法打开加密库；回滚需用留存明文备份 `data/backup/finance_pre_encrypt_*.db` 换回主库并启动旧版镜像。本次升级前的 `finance_20261223_msg145_preV20.db` 明文快照至少保留一周，观察稳定后再决定去留。
+
 ## v1.4.5（2026-12-23）
 
 **一、项目回款统计：默认按项目编码升序**

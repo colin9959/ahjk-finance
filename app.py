@@ -14,6 +14,7 @@ import webbrowser
 from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.exceptions import HTTPException
 
+import crypto_store
 from db import DB_PATH, connect, create_company, init_schema, resource_dir
 
 BASE = resource_dir()
@@ -35,7 +36,14 @@ if os.environ.get("FINANCE_TRUST_PROXY") == "1":
 def ensure_runtime_db():
     from routes_auth import ensure_session_secret, session_config
 
-    conn = connect()
+    try:
+        conn = connect()
+    except crypto_store.CryptoError as e:
+        print("=" * 56, file=sys.stderr, flush=True)
+        print("  启动失败：数据加密检查未通过", file=sys.stderr, flush=True)
+        print(f"  {e}", file=sys.stderr, flush=True)
+        print("=" * 56, file=sys.stderr, flush=True)
+        sys.exit(2)
     try:
         init_schema(conn)
         n = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
@@ -47,9 +55,15 @@ def ensure_runtime_db():
         conn.close()
     app.secret_key = secret
     app.config.update(session_config())
+    info = crypto_store.get_status()
+    if info.get("migrated"):
+        print("[crypto] 检测到明文旧库，已自动迁移为 SQLCipher 加密库（原明文备份见 data/backup/）", flush=True)
 
 
-ensure_runtime_db()
+# 密钥运维命令（--set-db-key / --rekey）不依赖常规启动流程，避免“密钥缺失时无法执行命令”
+_SKIP_BOOT = any(a in ("--set-db-key", "--rekey") for a in sys.argv[1:])
+if not _SKIP_BOOT:
+    ensure_runtime_db()
 
 # 注册路由
 from routes_analysis import bp as analysis_bp  # noqa: E402
@@ -78,7 +92,7 @@ app.register_blueprint(attachments_bp)
 app.register_blueprint(approval_bp)
 app.register_blueprint(records_bp)
 
-APP_VERSION = "1.4.5"
+APP_VERSION = "2.0.0"
 
 
 @app.get("/")
@@ -103,7 +117,7 @@ def favicon():
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, app="安徽交科", version=APP_VERSION)
+    return jsonify(ok=True, app="安徽交科", version=APP_VERSION, encrypted=True)
 
 
 @app.errorhandler(ValueError)
@@ -170,7 +184,82 @@ def _serve(host: str, port: int):
         app.run(host=host, port=port, debug=False, threaded=True, use_reloader=False)
 
 
+def _parse_flag_value(flag):
+    """取 --xxx value 或 --xxx=value 形式的参数值。"""
+    for i, a in enumerate(sys.argv[1:], start=1):
+        if a == flag and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if a.startswith(flag + "="):
+            return a.split("=", 1)[1]
+    return ""
+
+
+def cmd_set_db_key():
+    """--set-db-key：生成新的数据库密钥文件（已有密钥不覆盖）。"""
+    try:
+        if (os.environ.get("FINANCE_DB_KEY") or "").strip():
+            raise crypto_store.DbKeyError("当前通过环境变量 FINANCE_DB_KEY 提供密钥，无需再生成密钥文件")
+        path = crypto_store.db_key_path(DB_PATH)
+        if path.exists():
+            all_lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            if all_lines:
+                fp = crypto_store.key_fingerprint(crypto_store.normalize_key(all_lines[0]))
+                print(f"密钥文件已存在：{path}（指纹 {fp}），未覆盖。", flush=True)
+                print("如确需更换密钥，请使用 --rekey（会先自动备份数据库再换密钥）。", flush=True)
+                return
+        if DB_PATH.exists() and DB_PATH.stat().st_size > 0 and not crypto_store.is_plaintext_db(DB_PATH):
+            raise crypto_store.DbKeyError(
+                f"数据库已加密但密钥文件不存在，不能重新生成新密钥（那样打不开原库）。请恢复原密钥文件到 {path}。"
+            )
+        key = crypto_store.generate_db_key()
+        crypto_store.write_key_file(path, key)
+        print(f"已生成数据库密钥文件：{path}", flush=True)
+        print(f"密钥指纹：{crypto_store.key_fingerprint(key)}", flush=True)
+        print("请立即把该文件单独备份到与数据库备份不同的位置；丢失密钥后数据库将永久无法打开。", flush=True)
+    except (crypto_store.CryptoError, OSError) as e:
+        print(f"操作失败：{e}", file=sys.stderr, flush=True)
+        sys.exit(2)
+
+
+def cmd_rekey():
+    """--rekey [--new-key <64位hex>]：更换数据库密钥（先自动备份，失败可用备份恢复）。"""
+    new_env = (os.environ.get("FINANCE_DB_KEY_NEW") or "").strip()
+    new_arg = _parse_flag_value("--new-key") or new_env
+    try:
+        if (os.environ.get("FINANCE_DB_KEY") or "").strip():
+            raise crypto_store.DbKeyError(
+                "当前密钥来自环境变量 FINANCE_DB_KEY，不支持直接 --rekey。"
+                "请先把密钥写入密钥文件并去掉该环境变量后再执行。"
+            )
+        key_path = crypto_store.db_key_path(DB_PATH)
+        if not DB_PATH.exists() or DB_PATH.stat().st_size == 0:
+            raise crypto_store.DbKeyError(f"数据库文件不存在：{DB_PATH}")
+        info = crypto_store.ensure_ready(DB_PATH)
+        old_key = info["key"]
+        new_key = crypto_store.normalize_key(new_arg) if new_arg else crypto_store.generate_db_key()
+        if new_key == old_key:
+            raise crypto_store.DbKeyError("新密钥与当前密钥相同，无需更换")
+        bk = crypto_store.rekey_database(DB_PATH, old_key, new_key)
+        crypto_store.write_key_file(key_path, new_key)
+        crypto_store.set_active_key(new_key)
+        print("数据库密钥已更换成功。", flush=True)
+        print(f"  旧密钥指纹：{crypto_store.key_fingerprint(old_key)}", flush=True)
+        print(f"  新密钥指纹：{crypto_store.key_fingerprint(new_key)}", flush=True)
+        print(f"  换密钥前备份：{bk}（用旧密钥加密，请妥善保存）", flush=True)
+        print(f"  新密钥已写入：{key_path}", flush=True)
+        print("  如其它地方保存了旧密钥备份，请更新；升级/迁移时请携带该密钥文件。", flush=True)
+    except (crypto_store.CryptoError, OSError) as e:
+        print(f"操作失败：{e}", file=sys.stderr, flush=True)
+        sys.exit(2)
+
+
 def main():
+    if "--set-db-key" in sys.argv:
+        cmd_set_db_key()
+        return
+    if "--rekey" in sys.argv:
+        cmd_rekey()
+        return
     if "--reset-password" in sys.argv:
         from routes_auth import ADMIN_USERNAME, reset_admin_password
 
@@ -189,6 +278,7 @@ def main():
     else:
         port = _pick_port(host, 8765)
     local_url = f"http://127.0.0.1:{port}"
+    status = crypto_store.get_status()
     print("=" * 56, flush=True)
     print("  安徽交科 · 企业自用办公系统", flush=True)
     if is_local:
@@ -200,6 +290,8 @@ def main():
             print(f"  局域网访问：http://{lan_ip}:{port}", flush=True)
         print(f"  本机访问：{local_url}", flush=True)
     print(f"  数据文件：{DB_PATH}", flush=True)
+    if status.get("encrypted"):
+        print(f"  数据库加密：已启用（SQLCipher 4，密钥指纹 {status.get('key_fp') or '-'}，来源：{status.get('key_source') or '-'}）", flush=True)
     if is_local:
         print("  关闭本窗口即可退出软件（数据自动保存）", flush=True)
     else:
