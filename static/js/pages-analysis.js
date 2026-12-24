@@ -1782,7 +1782,7 @@
         rowsHtml +=
           `<tr>` +
           (idx === 0 ? `<td class="cat" rowspan="${rows.length + 1}">${esc(cat.name)}</td>` : '') +
-          `<td>${esc(r.name)}</td>` +
+          `<td class="type">${esc(r.name)}</td>` +
           accs.map((a) => `<td>${cell(r.accounts[a.id])}</td>`).join('') +
           `<td class="sep">${cell(r.reimburse)}</td>` +
           `<td><b>${cell(r.total)}</b></td>` +
@@ -1790,7 +1790,7 @@
           `</tr>`;
       });
       if (!rows.length) {
-        rowsHtml += `<tr class="subtotal"><td class="cat" rowspan="1">${esc(cat.name)}</td><td>（该大类暂无小类）</td>` + accs.map(() => `<td>${z}</td>`).join('') + `<td class="sep">${z}</td><td>${z}</td><td>${z}</td></tr>`;
+        rowsHtml += `<tr class="subtotal"><td class="cat" rowspan="1">${esc(cat.name)}</td><td class="type">（该大类暂无小类）</td>` + accs.map(() => `<td>${z}</td>`).join('') + `<td class="sep">${z}</td><td>${z}</td><td>${z}</td></tr>`;
       } else {
         rowsHtml +=
           `<tr class="subtotal"><td>小计</td>` +
@@ -1800,7 +1800,7 @@
     });
     const et = d.expense_total || { accounts: {}, reimburse: 0, total: 0, pct: 0 };
     rowsHtml +=
-      `<tr class="grand"><td>支出合计</td><td>全部支出小类</td>` +
+      `<tr class="grand"><td>支出合计</td><td class="type">全部支出小类</td>` +
       accs.map((a) => `<td>${fmtNum(et.accounts[a.id])}</td>`).join('') +
       `<td class="sep">${fmtNum(et.reimburse)}</td><td>${fmtNum(et.total)}</td><td>${et.total ? '100.0%' : z}</td></tr>`;
 
@@ -1808,8 +1808,8 @@
     (incRows.length ? incRows : [{ name: '（暂无收入类型）', accounts: {}, total: 0, pct: 0 }]).forEach((r, idx) => {
       rowsHtml +=
         `<tr>` +
-        (idx === 0 ? `<td class="cat income" rowspan="${(incRows.length || 1) + 1}">收入</td>` : '') +
-        `<td>${esc(r.name)}</td>` +
+        (idx === 0 ? `<td class="cat income" rowspan="${incRows.length || 1}">收入</td>` : '') +
+        `<td class="type">${esc(r.name)}</td>` +
         accs.map((a) => `<td>${cell(r.accounts[a.id])}</td>`).join('') +
         `<td class="sep">${z}</td>` +
         `<td><b>${cell(r.total)}</b></td>` +
@@ -1818,12 +1818,12 @@
     });
     const it = d.income_total || { accounts: {}, total: 0 };
     rowsHtml +=
-      `<tr class="grand"><td>收入合计</td><td>全部收入小类</td>` +
+      `<tr class="grand"><td>收入合计</td><td class="type">全部收入小类</td>` +
       accs.map((a) => `<td>${fmtNum(it.accounts[a.id])}</td>`).join('') +
       `<td class="sep">${z}</td><td>${fmtNum(it.total)}</td><td>${it.total ? '100.0%' : z}</td></tr>`;
     const net = d.net || { accounts: {}, total: 0 };
     rowsHtml +=
-      `<tr class="net"><td>净额</td><td>收入 − 支出</td>` +
+      `<tr class="net"><td>净额</td><td class="type">收入 − 支出</td>` +
       accs.map((a) => `<td>${fmtNum(net.accounts[a.id])}</td>`).join('') +
       `<td class="sep">${fmtNum(-Number(et.reimburse || 0))}</td><td>${fmtNum(net.total)}</td><td>${z}</td></tr>`;
 
