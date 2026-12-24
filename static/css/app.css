@@ -1549,6 +1549,10 @@ body.mobile .ann-box td.wrap { min-width: 190px; }
 .bark-log-row:last-child { border-bottom: 0; }
 .bark-ok { color: var(--green); font-weight: 600; }
 .bark-fail { color: var(--red); font-weight: 600; }
+/* v2.1.5：Bark 推送图标预览 */
+.bark-icon-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.bark-icon-preview { width: 40px; height: 40px; border-radius: 9px; object-fit: contain; background: var(--bg-2, #f3f5f7); border: 1px solid var(--line-2); padding: 3px; flex: 0 0 auto; }
+.bark-icon-row .small { word-break: break-all; line-height: 1.5; }
 @media (max-width: 560px) {
   .bark-admin-row { grid-template-columns: 1fr; }
 }

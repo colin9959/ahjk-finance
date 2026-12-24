@@ -394,14 +394,17 @@
       `<tr><td class="num dim">${r.seq}</td><td class="mono nowrap">${esc(r.date)}</td>` +
       `<td class="num">${fmtNum(r.management_fee)}</td><td class="num">${fmtNum(r.tax_fee)}</td>` +
       `<td class="num">${fmtNum(r.other_fee)}</td><td class="num strong">${fmtNum(r.total)}</td>` +
-      `<td class="small muted">${esc(r.remark) || '—'}</td>` +
+      `<td class="small muted">${r.flow_id ? '<span class="badge outline" title="由流水表搜索添加">流水</span> ' : ''}${esc(r.remark) || '—'}</td>` +
       childOps('fee', r.id) + `</tr>`
     ).join('');
     const feeCard = section('收费情况明细',
       `共 ${counts.fees || 0} 笔 · 收费合计 ¥${fmtNum(s.fee_total)}`,
-      canAdd ? `<button class="btn primary sm" type="button" data-act="new-fee">${ico('plus')}新增收费</button>` : '',
+      canAdd
+        ? `<button class="btn soft sm" type="button" data-act="fee-flow">${ico('search')}搜索流水添加</button>` +
+          `<button class="btn primary sm" type="button" data-act="new-fee">${ico('plus')}新增收费</button>`
+        : '',
       tbl(`<th class="w-idx">序号</th><th>时间</th><th class="num">管理费</th><th class="num">税金</th><th class="num">其它</th><th class="num">合计</th><th>备注</th><th class="right">操作</th>`,
-        feeRows, '还没有收费记录，点击“新增收费”录入')
+        feeRows, '还没有收费记录，点击“新增收费”手动录入，或点击“搜索流水添加”从流水表勾选收入流水（支持跨公司流水）')
     );
 
     container.innerHTML = head + stats + invCard + recCard + costCard + payCard + feeCard;
@@ -442,6 +445,7 @@
     bindAct('recog-cost', () => openRecognize(container, 'in'));
     bindAct('new-pay', () => openPaymentModal(container, null, suppliers));
     bindAct('pay-flow', () => openFlowAdd(container, 'payment'));
+    bindAct('fee-flow', () => openFlowAdd(container, 'fee'));
     bindAct('new-fee', () => openFeeModal(container, null));
 
     const delChild = (headers) => doubleConfirmDelete(Object.assign({
@@ -713,23 +717,29 @@
     });
   }
 
-  // ============================================================ 搜索流水添加（回款 / 支付）
+  // ============================================================ 搜索流水添加（回款 / 支付 / 收费情况）
   function openFlowAdd(container, kind) {
+    const isFee = kind === 'fee';
     const isRec = kind === 'receipt';
-    const label = isRec ? '回款信息' : '支付明细';
-    const moneyLabel = isRec ? '收入金额' : '支出金额';
+    const isIncome = isRec || isFee;
+    const label = isFee ? '收费情况' : (isRec ? '回款信息' : '支付明细');
+    const moneyLabel = isIncome ? '收入金额' : '支出金额';
+    const defScope = isFee ? 'all' : 'own';
     let rows = [];
     let picked = new Set();
     const others = (App.state.companies || []).filter((c) => c.id !== App.state.companyId);
     const scopeOpts =
-      `<option value="own" selected>仅本公司（${esc(App.companyName())}）</option>` +
-      `<option value="all">全部公司账户</option>` +
+      `<option value="own" ${defScope === 'own' ? 'selected' : ''}>仅本公司（${esc(App.companyName())}）</option>` +
+      `<option value="all" ${defScope === 'all' ? 'selected' : ''}>全部公司账户${isFee ? '（含跨公司流水）' : ''}</option>` +
       others.map((c) => `<option value="${c.id}">指定公司：${esc(c.name)}</option>`).join('');
+    const intro = isFee
+      ? `从流水表搜索<b>收入流水</b>，勾选后添加到本项目收费情况（<b>时间=流水日期、管理费=收入金额、税金与其它为 0</b>，备注自动记录流水交易方与明细）；<b>支持跨公司流水</b>（可选择其他公司的收入流水录入），已添加过的流水不会重复添加。流水表里没有对应记录时，仍可用原有的<b>“新增收费”</b>手动录入。`
+      : `从流水表搜索<b>${isRec ? '收入流水' : '支出流水'}</b>，勾选后添加到本项目${label}（${isRec ? '到账时间=流水日期、回款金额=收入金额' : '支付时间=流水日期、收款公司名称=交易方名称、支付金额=支出金额'}，备注自动记录流水交易方与明细）；已添加过的流水不会重复添加。流水表里没有对应记录时，仍可用原有的<b>“${isRec ? '新增回款' : '新增支付'}”</b>手动录入。`;
     const m = openModal({
       title: `搜索流水添加 · ${label}`,
       size: 'xxl',
       html:
-        `<div class="notice info" style="margin-bottom:12px">${ico('info')}<div>从流水表搜索<b>${isRec ? '收入流水' : '支出流水'}</b>，勾选后添加到本项目${label}（${isRec ? '到账时间=流水日期、回款金额=收入金额' : '支付时间=流水日期、收款公司名称=交易方名称、支付金额=支出金额'}，备注自动记录流水交易方与明细）；已添加过的流水不会重复添加。流水表里没有对应记录时，仍可用原有的<b>“${isRec ? '新增回款' : '新增支付'}”</b>手动录入。</div></div>` +
+        `<div class="notice info" style="margin-bottom:12px">${ico('info')}<div>${intro}</div></div>` +
         `<div class="toolbar" style="margin-bottom:10px">` +
         `<div class="field"><label>开始日期</label><input class="input" type="date" data-fl="df" style="width:148px"></div>` +
         `<div class="field"><label>结束日期</label><input class="input" type="date" data-fl="dt" style="width:148px"></div>` +
@@ -739,7 +749,7 @@
         `<div class="field"><label>金额≤</label><input class="input" type="number" step="0.01" data-fl="max" style="width:104px" placeholder="最大"></div>` +
         `<button class="btn soft" type="button" data-fl-search>${ico('search')}查询流水</button>` +
         `</div>` +
-        `<div class="row between mb-8"><div class="small muted">已选 <b data-fl-count style="color:var(--brand)">0</b> 笔流水</div><div class="small muted">${isRec ? '仅显示收入流水' : '仅显示支出流水'} · 每笔标明所属公司与银行账户</div></div>` +
+        `<div class="row between mb-8"><div class="small muted">已选 <b data-fl-count style="color:var(--brand)">0</b> 笔流水</div><div class="small muted">${isIncome ? '仅显示收入流水' : '仅显示支出流水'} · 每笔标明所属公司与银行账户${isFee ? ' · 支持跨公司' : ''}</div></div>` +
         `<div data-fl-list>${loadingHtml('正在查询流水…')}</div>`,
       foot:
         `<button class="btn" type="button" data-close>取消</button>` +
@@ -754,14 +764,18 @@
       if (el) el.textContent = String(selectedIds().length);
     }
     function statusCell(r) {
-      if (r.linked_this) return '<span class="badge green">已添加至本项目</span>';
-      if (r.linked_other) return `<span class="badge gold" title="已添加到：${esc(r.linked_settlement || '')}">已添加至其他结算项目</span>`;
-      return '<span class="badge outline">可添加</span>';
+      const cross = r.is_cross_company
+        ? '<span class="badge gold" title="该流水属于其他公司的银行账户">跨公司</span> '
+        : '';
+      if (r.linked_this) return cross + '<span class="badge green">已添加至本项目</span>';
+      if (r.linked_other) return cross + `<span class="badge gold" title="已添加到：${esc(r.linked_settlement || '')}">已添加至其他结算项目</span>`;
+      if (r.is_cross_company && !isFee) return cross + '<span class="badge red" title="回款信息 / 支付明细仅可添加本公司的流水">不可添加</span>';
+      return cross + '<span class="badge outline">可添加</span>';
     }
     function renderList() {
       const host = m.body.querySelector('[data-fl-list]');
       if (!rows.length) {
-        host.innerHTML = emptyHtml(`没有匹配的${isRec ? '收入' : '支出'}流水`, '可以调整关键字、日期或金额范围后重新查询。', '', 'ledger');
+        host.innerHTML = emptyHtml(`没有匹配的${isIncome ? '收入' : '支出'}流水`, '可以调整关键字、日期或金额范围后重新查询。', '', 'ledger');
         updateCount();
         return;
       }
@@ -771,8 +785,8 @@
         `<th style="width:34px"></th><th>日期</th><th>所属账户（公司）</th><th>交易方名称</th><th class="num">${moneyLabel}</th><th>明细</th><th>类型</th><th>状态</th>` +
         `</tr></thead><tbody>` +
         pg.rows.map((r) => {
-          const dis = !!(r.linked_other || r.linked_this);
-          const amt = isRec ? r.income : r.expense;
+          const dis = !!(r.linked_other || r.linked_this) || (r.is_cross_company && !isFee);
+          const amt = isIncome ? r.income : r.expense;
           return (
             `<tr>` +
             `<td><input type="checkbox" data-fl-sel="${r.id}" ${picked.has(r.id) && !dis ? 'checked' : ''} ${dis ? 'disabled' : ''}></td>` +
@@ -801,7 +815,7 @@
       try {
         const res = await api('/api/biz/settlements/' + state.sid + '/flows/search' + qs({
           kind, q: p('q'), date_from: p('df'), date_to: p('dt'),
-          min_amount: p('min'), max_amount: p('max'), scope: p('scope') || 'own',
+          min_amount: p('min'), max_amount: p('max'), scope: p('scope') || defScope,
         }));
         rows = res.flows || [];
         picked = new Set();
@@ -817,8 +831,11 @@
     m.foot.querySelector('[data-fl-add]').addEventListener('click', async () => {
       const ids = selectedIds();
       if (!ids.length) { toast('请先勾选要添加的流水', 'warn'); return; }
+      const addUrl = '/api/biz/settlements/' + state.sid + (
+        isFee ? '/fees/from-flows' : (isRec ? '/receipts/from-flows' : '/payments/from-flows')
+      );
       try {
-        const res = await api('/api/biz/settlements/' + state.sid + (isRec ? '/receipts/from-flows' : '/payments/from-flows'), {
+        const res = await api(addUrl, {
           method: 'POST', body: { flow_ids: ids },
         });
         const errs = res.errors || [];

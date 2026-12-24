@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Bark 推送（iPhone / Bark App）—— v2.1.3。
+"""Bark 推送（iPhone / Bark App）—— v2.1.3，v2.1.5 增强。
 
 设计要点：
 - 每个用户在自己账号菜单 →「消息推送（Bark）」里填写设备 Key（可粘贴完整推送地址自动识别），
@@ -7,14 +7,21 @@
 - 推送在后台队列线程里异步发送（超时 6 秒、失败重试 1 次），绝不阻塞业务请求；
   每次发送结果写入 bark_logs（保留最近 200 条），管理员可查看。
 - 事件（可在个人设置里逐项开关）：
-  approval  审批提醒：待我审批 / 审批通过 / 被退回 / 待办理 / 办理完成
-  summary   每日待办摘要：每天定时把本人待办汇总推送一条
-  cert      证件到期提醒（管理员）：到期前 90 / 30 / 7 天及已过期各提醒一次
-  security  登录安全提醒（管理员）：同一用户名 15 分钟内连续登录失败 5 次
-  backup    备份结果提醒（管理员）：自动 / 手动备份成功、部分成功或失败
-  system    系统升级提示（管理员）：升级前（命令行 --bark-upgrade-note pre）与升级后（首次启动检测到版本变化）
+  approval    审批提醒：待我审批 / 审批通过 / 被退回 / 待办理 / 办理完成
+  summary     每日待办摘要：每天定时把本人待办汇总推送一条
+  cert        证件到期提醒（管理员）：到期前 90 / 30 / 7 天及已过期各提醒一次
+  security    登录安全提醒（管理员）：同一用户名 15 分钟内连续登录失败 5 次
+  backup_ok   备份成功提醒（管理员）：自动 / 手动备份完成时提醒（v2.1.5 起独立选项）
+  backup_fail 备份失败提醒（管理员）：自动 / 手动备份失败或部分失败时提醒（v2.1.5 起独立选项）
+  system      系统升级提示（管理员）：升级前（命令行 --bark-upgrade-note pre）与升级后（首次启动检测到版本变化）
+  旧版事件串里的 "backup" 自动展开为 backup_ok + backup_fail（兼容旧库 / 旧前端）。
+- 推送声音（v2.1.5）：每用户可选内置 Bark 提示音（user_bark.sound，空 = 系统默认），随 `/push` 的 `sound` 字段发送。
+- 推送图标（v2.1.5）：默认使用公司品牌 Logo（系统设置 → 品牌设置，未自定义时为内置默认 Logo），
+  随 `/push` 的 `icon` 字段发送绝对地址；地址前缀取管理员配置的「外网访问地址」（bark_config.public_base），
+  未配置时不附带 icon（使用 Bark 默认图标）。
 - 调度线程只在单进程启动一次（app.main() 调用 start_scheduler），每天到点各执行一次（错过后当天补发）。
 """
+import ipaddress
 import json
 import queue
 import re
@@ -41,17 +48,45 @@ EVENTS = [
     ("summary", "每日待办摘要", "每天定时推送一条本人的待办汇总", False),
     ("cert", "证件到期提醒", "证件到期前 90 / 30 / 7 天及已过期时提醒管理员", True),
     ("security", "登录安全提醒", "同一账号连续登录失败时提醒管理员", True),
-    ("backup", "备份结果提醒", "自动 / 手动备份完成或失败时提醒管理员", True),
+    ("backup_ok", "备份成功提醒", "自动 / 手动备份完成时提醒管理员（成功单独一项）", True),
+    ("backup_fail", "备份失败提醒", "自动 / 手动备份失败或部分失败时提醒管理员（失败单独一项）", True),
     ("system", "系统升级提示", "系统升级前与升级完成后提醒管理员", True),
 ]
 EVENT_KEYS = [e[0] for e in EVENTS]
 ADMIN_ONLY_EVENTS = {e[0] for e in EVENTS if e[3]}
+# 旧版事件别名（v2.1.3 的 backup 一项拆为成功 / 失败两项）
+_LEGACY_EVENT_ALIASES = {"backup": ("backup_ok", "backup_fail")}
+
+# 内置推送声音（Bark `sound` 字段，空 = 系统默认，不发送该字段）
+SOUNDS = [
+    ("", "系统默认（Bark 默认提示音）"),
+    ("bell", "Bell · 铃音"),
+    ("alarm", "Alarm · 警报"),
+    ("anticipate", "Anticipate · 预示"),
+    ("birdsong", "Birdsong · 鸟鸣"),
+    ("chime", "Chime · 钟声"),
+    ("electronic", "Electronic · 电子音"),
+    ("horn", "Horn · 号角"),
+    ("keys", "Keys · 琴键"),
+    ("minuet", "Minuet · 小步舞曲"),
+    ("piano", "Piano · 钢琴"),
+    ("popcorn", "Popcorn · 爆米花"),
+    ("robot", "Robot · 机器人"),
+    ("signal", "Signal · 信号"),
+    ("sparkle", "Sparkle · 星光"),
+    ("sunny", "Sunny · 阳光"),
+    ("suspense", "Suspense · 悬疑"),
+    ("twinkle", "Twinkle · 闪烁"),
+    ("silence", "Silence · 静音"),
+]
+SOUND_KEYS = {k for k, _ in SOUNDS}
 
 DEFAULT_GLOBAL = {
     "summary_time": "08:30",
     "cert_time": "09:00",
     "last_summary_date": "",
     "last_cert_date": "",
+    "public_base": "",
 }
 _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _SERVER_RE = re.compile(r"^https?://[^\s/?#]+(/[^\s?#]*)?$")
@@ -118,11 +153,22 @@ def _default_events(is_admin):
     return [k for k in EVENT_KEYS if is_admin or k not in ADMIN_ONLY_EVENTS]
 
 
+def _expand_events(got):
+    out = set()
+    for k in got:
+        if k in _LEGACY_EVENT_ALIASES:
+            out.update(_LEGACY_EVENT_ALIASES[k])
+        else:
+            out.add(k)
+    return out
+
+
 def _split_events(raw):
     if isinstance(raw, (list, tuple, set)):
         got = {str(x).strip() for x in raw}
     else:
         got = {x.strip() for x in str(raw or "").split(",") if x.strip()}
+    got = _expand_events(got)
     return [k for k in EVENT_KEYS if k in got]
 
 
@@ -133,8 +179,17 @@ def _norm_events(raw, is_admin):
         items = [str(x).strip() for x in raw]
     else:
         items = []
-    wanted = set(items)
+    wanted = _expand_events(items)
     return [k for k in EVENT_KEYS if k in wanted and (is_admin or k not in ADMIN_ONLY_EVENTS)]
+
+
+def _norm_sound(raw):
+    s = str(raw or "").strip().lower()
+    if not s:
+        return ""
+    if s not in SOUND_KEYS:
+        raise ValueError("推送声音选项无效，请从下拉列表中选择")
+    return s
 
 
 def _norm_key(raw):
@@ -222,6 +277,62 @@ def _get_row(conn, uid):
     return conn.execute("SELECT * FROM user_bark WHERE user_id=?", (int(uid),)).fetchone()
 
 
+def _norm_public_base(raw):
+    """外网访问地址（用于拼接推送图标绝对地址）：空或 http(s)://host[:port][/path]，去掉末尾斜杠。"""
+    s = str(raw or "").strip().rstrip("/")
+    if not s:
+        return ""
+    if len(s) > 200:
+        raise ValueError("外网访问地址过长")
+    if not _SERVER_RE.match(s):
+        raise ValueError("外网访问地址格式不正确（示例：https://oa.example.com:8443）")
+    return s
+
+
+def _guess_public_base():
+    """从当前请求推导外网访问地址；Host 为本机 / 内网地址或 IP 时返回空串（手机流量下不可达）。"""
+    try:
+        proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",")[0].strip().lower()
+        host = (request.headers.get("X-Forwarded-Host") or request.headers.get("Host") or request.host or "").split(",")[0].strip()
+    except Exception:  # noqa: BLE001
+        return ""
+    if proto not in ("http", "https") or not host:
+        return ""
+    if not re.match(r"^[A-Za-z0-9.\-:\[\]]+$", host):
+        return ""
+    hname = host.lower()
+    if hname.startswith("["):
+        hname = hname.split("]")[0].lstrip("[")
+    elif ":" in hname:
+        hname = hname.rsplit(":", 1)[0]
+    if not hname or hname == "localhost" or hname.endswith(".local") or hname.endswith(".localhost"):
+        return ""
+    try:
+        ip = ipaddress.ip_address(hname)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified:
+            return ""
+    except ValueError:
+        pass
+    return f"{proto}://{host}"
+
+
+def _brand_logo_rel(conn):
+    """公司品牌 Logo 的相对地址（自定义图标带版本参数，未自定义时为内置默认图标）。"""
+    try:
+        from routes_auth import brand_logo_url, read_brand_config
+        return brand_logo_url(read_brand_config(conn))
+    except Exception:  # noqa: BLE001
+        return "/static/img/logo.png"
+
+
+def _brand_icon_url(conn, base=""):
+    """Bark 推送图标绝对地址：外网基地址 + 公司 Logo 相对地址；未配置外网地址时返回空串。"""
+    b = str(base or "").strip().rstrip("/")
+    if not b:
+        return ""
+    return b + _brand_logo_rel(conn)
+
+
 def _settings_payload(conn, u, is_admin):
     row = _get_row(conn, u["id"])
     g = load_global(conn)
@@ -231,6 +342,16 @@ def _settings_payload(conn, u, is_admin):
             events = [e for e in events if e not in ADMIN_ONLY_EVENTS]
     else:
         events = _default_events(is_admin)
+    sound = ""
+    if row is not None:
+        try:
+            sound = _norm_sound(row["sound"])
+        except Exception:  # noqa: BLE001
+            sound = ""
+    stored_base = (g.get("public_base") or "").strip()
+    shown_base = stored_base
+    if is_admin and not shown_base:
+        shown_base = _guess_public_base()
     last = conn.execute(
         "SELECT * FROM bark_logs WHERE user_id=? ORDER BY id DESC LIMIT 1", (u["id"],)
     ).fetchone()
@@ -241,6 +362,10 @@ def _settings_payload(conn, u, is_admin):
         "default_server": DEFAULT_SERVER,
         "device_key": (row["device_key"] if row is not None else "") or "",
         "has_key": bool(row["device_key"]) if row is not None else False,
+        "sound": sound,
+        "sounds_catalog": [{"key": k, "label": lb} for (k, lb) in SOUNDS],
+        "brand_logo_path": _brand_logo_rel(conn),
+        "icon_url": _brand_icon_url(conn, shown_base),
         "events": events,
         "events_catalog": [
             {"key": k, "label": lb, "desc": ds, "admin_only": ao}
@@ -249,6 +374,7 @@ def _settings_payload(conn, u, is_admin):
         "is_admin": bool(is_admin),
         "summary_time": g["summary_time"],
         "cert_time": g["cert_time"] if is_admin else "",
+        "public_base": shown_base if is_admin else "",
         "last_push": ({
             "ok": bool(last["ok"]), "event": last["event"], "title": last["title"],
             "detail": last["detail"], "created_at": last["created_at"],
@@ -260,7 +386,7 @@ def _settings_payload(conn, u, is_admin):
 # ---------------------------------------------------------------------------
 # 发送
 # ---------------------------------------------------------------------------
-def _send(server, key, title, body, level="active", timeout=6):
+def _send(server, key, title, body, level="active", timeout=6, sound="", icon=""):
     """向 Bark 服务器发一条推送；返回 (ok, detail)。不抛异常（网络异常作为失败返回）。"""
     base = (server or "").strip().rstrip("/") or DEFAULT_SERVER
     url = base + "/push"
@@ -277,6 +403,12 @@ def _send(server, key, title, body, level="active", timeout=6):
         "group": GROUP,
         "level": bark_level,
     }
+    snd = str(sound or "").strip()
+    if snd:
+        payload["sound"] = snd
+    ic = str(icon or "").strip()
+    if ic:
+        payload["icon"] = ic
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json; charset=utf-8", "User-Agent": "ahjk-finance-bark/1.0"}
     last_err = ""
@@ -342,6 +474,12 @@ def _deliver(item):
     with db_session() as conn:
         row = conn.execute("SELECT * FROM user_bark WHERE user_id=?", (uid,)).fetchone()
         u = conn.execute("SELECT id, username, role FROM users WHERE id=?", (uid,)).fetchone()
+        icon = ""
+        if row:
+            try:
+                icon = _brand_icon_url(conn, load_global(conn).get("public_base") or "")
+            except Exception:  # noqa: BLE001
+                icon = ""
     if not row or not u or not row["enabled"]:
         return
     ev = item.get("event") or ""
@@ -357,7 +495,12 @@ def _deliver(item):
     title = item.get("title") or ""
     body = item.get("body") or ""
     try:
-        ok, detail = _send(server, key, title, body, level=item.get("level") or "active")
+        sound = _norm_sound(row["sound"]) if "sound" in row.keys() else ""
+    except Exception:  # noqa: BLE001
+        sound = ""
+    try:
+        ok, detail = _send(server, key, title, body, level=item.get("level") or "active",
+                           sound=sound, icon=icon)
     except Exception as e:  # noqa: BLE001
         ok, detail = False, f"发送异常：{e}"[:200]
     try:
@@ -510,22 +653,25 @@ def on_login_failure(conn, username, ip=""):
 
 
 def notify_backup_result(status, message="", filename="", trigger="auto"):
-    """备份结果推送（事件 backup，仅管理员）。"""
+    """备份结果推送（仅管理员）：成功 → backup_ok；失败或部分成功 → backup_fail（v2.1.5 拆为两个独立开关）。"""
     try:
         trig = "手动" if trigger == "manual" else "自动"
         if status == "ok":
+            event = "backup_ok"
             title = f"{trig}备份成功"
             level = "active"
         elif status == "partial":
+            event = "backup_fail"
             title = f"{trig}备份部分成功"
             level = "warn"
         else:
+            event = "backup_fail"
             title = f"{trig}备份失败"
             level = "warn"
         body = str(message or "").strip()
         if filename and status != "error":
             body += f"（文件：{filename}）"
-        notify_admins("backup", title, body[:500] or title, level=level)
+        notify_admins(event, title, body[:500] or title, level=level)
     except Exception:  # noqa: BLE001
         pass
 
@@ -819,20 +965,22 @@ def api_me_bark_save():
         raw_server = data.get("server") if "server" in data else (old["server"] if old else "")
         raw_enabled = data.get("enabled") if "enabled" in data else (bool(old["enabled"]) if old else True)
         raw_events = data.get("events") if "events" in data else (old["events"] if old else _default_events(is_admin))
+        raw_sound = data.get("sound") if "sound" in data else ((old["sound"] if "sound" in old.keys() else "") if old else "")
         key, server = _parse_key_and_server(raw_key, raw_server)
         key = _norm_key(key)
         server = _norm_server(server)
         enabled = 1 if raw_enabled else 0
         events = _norm_events(raw_events, is_admin)
+        sound = _norm_sound(raw_sound)
         if enabled and not key:
             raise ValueError("请填写 Bark 设备 Key（在 iPhone 的 Bark App 首页复制）")
         if enabled and not events:
             raise ValueError("请至少开启一项推送内容")
         ts = now_str()
         conn.execute(
-            "INSERT OR REPLACE INTO user_bark(user_id, server, device_key, enabled, events, updated_at) "
-            "VALUES (?,?,?,?,?,?)",
-            (uid, server, key, enabled, ",".join(events), ts),
+            "INSERT OR REPLACE INTO user_bark(user_id, server, device_key, enabled, events, sound, updated_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (uid, server, key, enabled, ",".join(events), sound, ts),
         )
         payload = _settings_payload(conn, u, is_admin)
     return jsonify(ok=True, **payload)
@@ -840,7 +988,7 @@ def api_me_bark_save():
 
 @bp.post("/api/me/bark/test")
 def api_me_bark_test():
-    """发送测试推送：优先使用请求里刚填写的 Key / 服务器（未保存也可测试）。"""
+    """发送测试推送：优先使用请求里刚填写的 Key / 服务器 / 声音（未保存也可测试）。"""
     data = request.get_json(silent=True) or {}
     uid = int(session.get("uid") or 0)
     with db_session() as conn:
@@ -853,13 +1001,21 @@ def api_me_bark_test():
         raw_server = data.get("server") if "server" in data else (old["server"] if old else "")
         if not str(raw_key or "").strip():
             return jsonify(ok=False, message="请先填写 Bark 设备 Key 再测试")
+        raw_sound = data.get("sound") if "sound" in data else ((old["sound"] if "sound" in old.keys() else "") if old else "")
         key, server = _parse_key_and_server(raw_key, raw_server)
         key = _norm_key(key)
         server = _norm_server(server) or DEFAULT_SERVER
+        sound = _norm_sound(raw_sound)
+        if "public_base" in data and u["role"] == "admin":
+            # 管理员在弹窗里刚填（未保存）的外网访问地址也可用于本次测试图标，与预览保持一致
+            base = _norm_public_base(data.get("public_base"))
+        else:
+            base = (load_global(conn).get("public_base") or "").strip() or _guess_public_base()
+        icon = _brand_icon_url(conn, base)
         username = u["username"]
     title = "企业办公系统 · 推送测试"
     body = "这是一条测试通知，收到说明 Bark 推送配置正确。"
-    ok, detail = _send(server, key, title, body, level="active")
+    ok, detail = _send(server, key, title, body, level="active", sound=sound, icon=icon)
     try:
         with db_session() as conn:
             _record_log(conn, uid, username, "test", title, body, ok, detail)
@@ -899,9 +1055,13 @@ def api_bark_global_save():
             cfg["summary_time"] = _norm_time(data.get("summary_time"), "每日摘要时间")
         if "cert_time" in data:
             cfg["cert_time"] = _norm_time(data.get("cert_time"), "证件到期检查时间")
+        if "public_base" in data:
+            cfg["public_base"] = _norm_public_base(data.get("public_base"))
         write_global(conn, cfg)
         out = {"summary_time": cfg["summary_time"], "cert_time": cfg["cert_time"]}
-    return jsonify(ok=True, global_time=out)
+        base = cfg.get("public_base") or ""
+        icon_url = _brand_icon_url(conn, base)
+    return jsonify(ok=True, global_time=out, public_base=base, icon_url=icon_url)
 
 
 @bp.get("/api/bark/logs")

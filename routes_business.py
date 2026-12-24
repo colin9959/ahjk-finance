@@ -769,23 +769,24 @@ def api_biz_payment_delete(rid):
 
 
 # ===========================================================================
-# 从流水搜索添加（回款信息 / 支付明细，v2.1.2；保留原有手动录入）
+# 从流水搜索添加（回款信息 / 支付明细 / 收费情况明细，v2.1.2 / v2.1.5；保留原有手动录入）
 # ===========================================================================
 
 _FLOW_KIND_CFG = {
     "receipt": {"table": "biz_receipts", "col": "income", "label": "收入"},
     "payment": {"table": "biz_payments", "col": "expense", "label": "支出"},
+    "fee": {"table": "biz_fees", "col": "income", "label": "收入"},
 }
 
 
 def _flow_link_maps(conn):
-    """流水 id → 结算项目标签（回款 / 支付两表分别统计，用于标记已添加过的流水）。"""
+    """流水 id → 结算项目标签（回款 / 支付 / 收费三表分别统计，用于标记已添加过的流水）。"""
     labels = {}
     for r in conn.execute("SELECT id, project_code, project_name FROM biz_settlements").fetchall():
         nm = clean_text(r["project_name"])
         labels[int(r["id"])] = (clean_text(r["project_code"]) or "结算项目") + (f" · {nm}" if nm else "")
     maps = {}
-    for table in ("biz_receipts", "biz_payments"):
+    for table in ("biz_receipts", "biz_payments", "biz_fees"):
         m = {}
         for r in conn.execute(
             f"SELECT flow_id, settlement_id FROM {table} WHERE flow_id IS NOT NULL AND flow_id<>0"
@@ -863,7 +864,13 @@ def api_biz_flows_search(sid):
 
 
 def _import_flows_to_settlement(conn, sid, kind, flow_ids):
-    """把勾选的流水写入回款（收入流水）或支付（支出流水）。同日同额同交易方且同一流水不重复添加。"""
+    """把勾选的流水写入回款（收入流水）、支付（支出流水）或收费情况（收入流水）。
+
+    - 回款 / 支付：仅允许当前结算项目所在公司的流水；
+    - 收费情况（fee，v2.1.5）：支持跨公司流水，时间 = 流水日期、管理费 = 收入金额、税金 / 其它 = 0，
+      跨公司时备注标明来源公司与账户；
+    - 同一流水（同一张表）只能添加一次：本结算已存在跳过，其他结算项目报错。
+    """
     cfg = _FLOW_KIND_CFG.get(kind)
     if not cfg:
         raise ValueError("流水类型参数无效")
@@ -887,7 +894,8 @@ def _import_flows_to_settlement(conn, sid, kind, flow_ids):
         if not flow:
             errors.append(f"流水 #{fid} 不存在")
             continue
-        if int(flow["company_id"]) != cid:
+        cross = int(flow["company_id"]) != cid
+        if cross and kind != "fee":
             errors.append(f"流水 {flow['date']}（{flow['counterparty']}）不属于当前结算项目所在公司")
             continue
         amt = _r2(flow[col])
@@ -907,11 +915,22 @@ def _import_flows_to_settlement(conn, sid, kind, flow_ids):
             continue
         cp = clean_text(flow["counterparty"])
         detail = clean_text(flow["detail"])
-        remark = (f"流水：{cp or '—'}" + (f" · {detail}" if detail else ""))[:200]
+        if cross:
+            acct = " ".join(x for x in (clean_text(flow["bank_name"]), clean_text(flow["account_name"])) if x)
+            src = " · ".join(x for x in (clean_text(flow["company_name"]), acct) if x) or "其他公司"
+            remark = (f"流水（{src}）：{cp or '—'}" + (f" · {detail}" if detail else ""))[:200]
+        else:
+            remark = (f"流水：{cp or '—'}" + (f" · {detail}" if detail else ""))[:200]
         if kind == "receipt":
             conn.execute(
                 "INSERT INTO biz_receipts(settlement_id, company_id, flow_id, date, amount, remark, created_at, updated_at) "
                 "VALUES (?,?,?,?,?,?,?,?)",
+                (sid, cid, fid, date_s, amt, remark, ts, ts),
+            )
+        elif kind == "fee":
+            conn.execute(
+                "INSERT INTO biz_fees(settlement_id, company_id, flow_id, date, management_fee, tax_fee, other_fee, remark, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,0,0,?,?,?)",
                 (sid, cid, fid, date_s, amt, remark, ts, ts),
             )
         else:
@@ -950,6 +969,16 @@ def api_biz_payment_from_flows(sid):
     ids = _parse_flow_ids(data)
     with db_session() as conn:
         added, skipped, errors = _import_flows_to_settlement(conn, sid, "payment", ids)
+    return jsonify(ok=True, added=added, skipped=skipped, errors=errors)
+
+
+@bp.post("/api/biz/settlements/<int:sid>/fees/from-flows")
+def api_biz_fee_from_flows(sid):
+    """收费情况明细从收入流水添加（v2.1.5，支持跨公司流水）。"""
+    data = body()
+    ids = _parse_flow_ids(data)
+    with db_session() as conn:
+        added, skipped, errors = _import_flows_to_settlement(conn, sid, "fee", ids)
     return jsonify(ok=True, added=added, skipped=skipped, errors=errors)
 
 

@@ -394,11 +394,12 @@ CREATE TABLE IF NOT EXISTS biz_payments (
 );
 CREATE INDEX IF NOT EXISTS idx_biz_payments_st ON biz_payments(settlement_id);
 
--- 合作项目结算 · 收费情况明细（手动录入）
+-- 合作项目结算 · 收费情况明细（手动录入；flow_id 非空表示来源于该收入流水）
 CREATE TABLE IF NOT EXISTS biz_fees (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     settlement_id INTEGER NOT NULL REFERENCES biz_settlements(id) ON DELETE CASCADE,
     company_id INTEGER NOT NULL,
+    flow_id INTEGER,
     date TEXT NOT NULL DEFAULT '',
     management_fee REAL NOT NULL DEFAULT 0,
     tax_fee REAL NOT NULL DEFAULT 0,
@@ -682,6 +683,7 @@ CREATE TABLE IF NOT EXISTS user_bark (
     device_key TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1,
     events TEXT NOT NULL DEFAULT '',
+    sound TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS bark_logs (
@@ -1122,6 +1124,20 @@ def migrate_business_flow_links_v212(conn: sqlite3.Connection):
             conn.execute(f"ALTER TABLE {t} ADD COLUMN flow_id INTEGER")
 
 
+def migrate_business_fee_flow_v215(conn: sqlite3.Connection):
+    """v2.1.5：合作项目结算收费情况明细支持从流水搜索添加（含跨公司），记录来源流水 flow_id（旧库自动补列）。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(biz_fees)").fetchall()}
+    if cols and "flow_id" not in cols:
+        conn.execute("ALTER TABLE biz_fees ADD COLUMN flow_id INTEGER")
+
+
+def migrate_bark_sound_v215(conn: sqlite3.Connection):
+    """v2.1.5：Bark 推送支持选择提示音（user_bark.sound，空 = 系统默认；旧库自动补列）。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_bark)").fetchall()}
+    if cols and "sound" not in cols:
+        conn.execute("ALTER TABLE user_bark ADD COLUMN sound TEXT NOT NULL DEFAULT ''")
+
+
 def init_schema(conn: sqlite3.Connection):
     conn.executescript(SCHEMA)
     migrate_shared_projects(conn)
@@ -1136,6 +1152,8 @@ def init_schema(conn: sqlite3.Connection):
     migrate_flow_ignore_fp_v143(conn)
     migrate_totp_secrets_v200(conn)
     migrate_business_flow_links_v212(conn)
+    migrate_business_fee_flow_v215(conn)
+    migrate_bark_sound_v215(conn)
 
 
 def seed_default_types(conn: sqlite3.Connection, company_id: int):

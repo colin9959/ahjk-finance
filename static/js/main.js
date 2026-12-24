@@ -228,7 +228,7 @@
         `<li><b>首页概览：</b>登录后默认显示部门卡片、待办与概览——财务部显示账户余额合计、保证金待退还金额与财务部待办事项；工程部显示待确认收货的采购事项；综合部显示证书数量与临期预警；另有「待我审批」待办列表。手机端网页登录后首页自动改为「待我审批」→「我的待办」→「主要提醒事项」→「全部功能」的顺序，方便手机办理审批。</li>` +
         `<li><b>管理员账号：</b>首次进入系统时可自定义管理员用户名（留空默认「安徽交科」）并设置密码；管理员可新增普通用户，设置所属部门（可多选）与职务，并勾选可访问的模块；审批模块默认对所有登录用户开放。</li>` +
         `<li><b>登录二次验证（管理员）：</b>管理员可在右上角账号菜单 →「登录二次验证」中开启 TOTP 动态验证码（用手机验证器 App 扫描二维码绑定），开启后管理员登录需在密码之后再输入 6 位动态码；同时生成一次性恢复码，请妥善保存，手机丢失时可用恢复码登录，也可用命令行 <code>--reset-password</code> 重置管理员密码并关闭二次验证。普通用户登录流程不变。</li>` +
-        `<li><b>消息推送（Bark · iPhone）：</b>在 iPhone 安装 Bark App，复制首页显示的推送地址；登录本系统后点右上角账号菜单 →「消息推送（Bark）」，粘贴设备 Key（可直接粘贴完整地址，自动识别）并勾选需要接收的通知，先点「发送测试推送」确认能收到，再点「保存设置」。每个用户只接收与自己有关的通知：审批提醒（待您审批、审批通过、被退回、待办理、办理完成）；管理员还可接收登录安全提醒（同一账号 15 分钟内连续登录失败 5 次）、备份结果、证件到期提醒（到期前 90 / 30 / 7 天及已过期各提醒一次）与系统升级前后提示；「每日待办摘要」按管理员设置的时间（默认 08:30）推送，仅推送本人当日待办，无待办不推送。自建 bark-server 可在弹窗内填写服务器地址。</li>` +
+        `<li><b>消息推送（Bark · iPhone）：</b>在 iPhone 安装 Bark App，复制首页显示的推送地址；登录本系统后点右上角账号菜单 →「消息推送（Bark）」，粘贴设备 Key（可直接粘贴完整地址，自动识别）并勾选需要接收的通知，先点「发送测试推送」确认能收到，再点「保存设置」。可在弹窗内选择推送声音（内置多种 Bark 提示音，测试推送即可试听）；推送图标默认使用公司设置的 Logo（管理员在「系统设置 → 品牌设置」更换后自动同步），管理员需在弹窗「管理员设置」中填写外网访问地址（如 <code>https://oa.example.com:8443</code>，需手机流量可访问）后才会随推送附带图标。每个用户只接收与自己有关的通知：审批提醒（待您审批、审批通过、被退回、待办理、办理完成）；管理员还可接收登录安全提醒（同一账号 15 分钟内连续登录失败 5 次）、备份成功提醒、备份失败提醒（成功与失败为两个独立勾选项：部分成功归入失败提醒）、证件到期提醒（到期前 90 / 30 / 7 天及已过期各提醒一次）与系统升级前后提示；「每日待办摘要」按管理员设置的时间（默认 08:30）推送，仅推送本人当日待办，无待办不推送。自建 bark-server 可在弹窗内填写服务器地址。</li>` +
         `<li><b>普通用户密码：</b>管理员创建用户时设置的密码、以及管理员重置的密码均为<b>初始密码</b>，用户登录后需先重新设置登录密码才能使用系统；若忘记密码，可在登录页点击「忘记密码」提交申请，由管理员在「用户设置」中查看并重新设置新的初始密码，用户用新的登录密码登录后需再次设置新的登录密码。登录后也可在右上角账号菜单修改自己的登录密码。</li>` +
         `</ul>` +
         `<div class="mini-title"><span>常见问题</span><span class="line"></span></div>` +
@@ -1312,6 +1312,12 @@
       const catalog = c.events_catalog || [];
       const on = new Set(c.events || []);
       const dft = c.default_server || 'https://api.day.app';
+      const sounds = c.sounds_catalog || [];
+      const curSound = c.sound || '';
+      const soundOpts = sounds.map((s) =>
+        `<option value="${esc(s.key)}" ${curSound === s.key ? 'selected' : ''}>${esc(s.label)}</option>`
+      ).join('');
+      const iconUrl = c.icon_url || '';
       return (
         `<div class="notice info">${ico('send')}<div>在 iPhone 上安装 <b>Bark</b> App（App Store 搜索「Bark」），首页会显示一条专属推送地址（形如 <code>https://api.day.app/设备Key</code>）。把设备 Key 填到下方即可收到与本账号有关的待办与提醒，无需打开本系统；每个用户只接收自己的通知。</div></div>` +
         `<div class="field"><label class="check-line"><input type="checkbox" id="bark-enabled" ${c.enabled !== false ? 'checked' : ''}> 启用消息推送（取消勾选后不再向我发送任何通知）</label></div>` +
@@ -1319,6 +1325,13 @@
         `<input class="input" id="bark-key" autocomplete="off" placeholder="在 Bark App 首页复制，例如 aBcDeFgHiJkLmNoPqRsTuV" value="${esc(c.device_key || '')}"></div>` +
         `<div class="field"><label>Bark 服务器 <span class="small muted">（留空使用官方服务器；自建 bark-server 请填写其地址）</span></label>` +
         `<input class="input" id="bark-server" autocomplete="off" placeholder="${esc(dft)}" value="${esc(c.server || '')}"></div>` +
+        `<div class="field"><label>推送声音 <span class="small muted">（iPhone 收到通知时播放的提示音，可在下方「发送测试推送」试听）</span></label>` +
+        `<select class="select" id="bark-sound">${soundOpts}</select></div>` +
+        `<div class="field"><label>推送图标 <span class="small muted">（默认使用公司设置的 Logo，管理员在「系统设置 → 品牌设置」更换后自动同步）</span></label>` +
+        `<div class="bark-icon-row">` +
+        `<img id="bark-icon-preview" class="bark-icon-preview" alt="推送图标" ${iconUrl ? `src="${esc(iconUrl)}"` : 'hidden'} onerror="this.hidden=true">` +
+        `<div class="small muted" id="bark-icon-url">${iconUrl ? esc(iconUrl) : '未配置外网访问地址：暂不附带图标（使用 Bark 默认图标）'}</div>` +
+        `</div></div>` +
         `<div class="field"><label>接收哪些通知</label><div class="bark-events">` +
         catalog.map((ev) =>
           `<label class="check-line"><input type="checkbox" data-bark-event="${esc(ev.key)}" ${on.has(ev.key) ? 'checked' : ''}> <b>${esc(ev.label)}</b><span class="small muted">${esc(ev.desc)}</span></label>`
@@ -1330,6 +1343,8 @@
             `<div class="field"><label>每日待办摘要时间</label><input class="input" id="bark-summary-time" type="time" value="${esc(c.summary_time || '08:30')}"></div>` +
             `<div class="field"><label>证件到期检查时间</label><input class="input" id="bark-cert-time" type="time" value="${esc(c.cert_time || '09:00')}"></div>` +
             `</div>` +
+            `<div class="field" style="margin-top:8px"><label>外网访问地址 <span class="small muted">（用于拼接推送图标的公网地址，需手机流量下可访问，如 https://oa.example.com:8443；留空则不附带图标）</span></label>` +
+            `<input class="input" id="bark-public-base" autocomplete="off" placeholder="https://oa.example.com:8443" value="${esc(c.public_base || '')}"></div>` +
             `<div class="small muted">每日摘要只推送给开启「每日待办摘要」且当日有待办的用户；证件到期提醒只推送给开启「证件到期提醒」的管理员（到期前 90 / 30 / 7 天及已过期各提醒一次）。管理员设置随下方「保存设置」一起保存。</div>` +
             `<div id="bark-logs-box" class="bark-logs small muted">正在读取推送记录…</div>`
           : '') +
@@ -1338,6 +1353,25 @@
           ? `<div class="small muted" style="margin-top:8px">我的最近一次推送：${esc(c.last_push.created_at || '')}（${c.last_push.ok ? '成功' : '失败'}${c.last_push.ok ? '' : '：' + esc(c.last_push.detail || '')}）</div>`
           : '')
       );
+    }
+
+    function syncIconPreview() {
+      const baseEl = m.el.querySelector('#bark-public-base');
+      const img = m.el.querySelector('#bark-icon-preview');
+      const txt = m.el.querySelector('#bark-icon-url');
+      const base = baseEl ? String(baseEl.value || '').trim().replace(/\/+$/, '') : '';
+      const path = (S.cfg && S.cfg.brand_logo_path) || '/api/brand/logo';
+      const url = base ? base + path : '';
+      if (img) {
+        if (url) {
+          img.hidden = false;
+          img.src = url;
+        } else {
+          img.hidden = true;
+          img.removeAttribute('src');
+        }
+      }
+      if (txt) txt.textContent = url || '未配置外网访问地址：暂不附带图标（使用 Bark 默认图标）';
     }
 
     function showErr() {
@@ -1361,14 +1395,20 @@
         enabled: enabledEl ? enabledEl.checked : true,
         device_key: val('#bark-key'),
         server: val('#bark-server'),
+        sound: val('#bark-sound'),
         events,
       };
     }
 
-    function readTimes() {
+    function readGlobal() {
       const a = m.el.querySelector('#bark-summary-time');
       const b = m.el.querySelector('#bark-cert-time');
-      return { summary_time: a ? a.value : '', cert_time: b ? b.value : '' };
+      const base = m.el.querySelector('#bark-public-base');
+      return {
+        summary_time: a ? a.value : '',
+        cert_time: b ? b.value : '',
+        public_base: base ? base.value.trim() : '',
+      };
     }
 
     async function loadLogs() {
@@ -1397,6 +1437,8 @@
 
     function render() {
       m.setBody(viewHtml());
+      const baseInp = m.el.querySelector('#bark-public-base');
+      if (baseInp) baseInp.addEventListener('input', syncIconPreview);
       if (S.cfg && S.cfg.is_admin) loadLogs();
     }
 
@@ -1425,7 +1467,10 @@
         }
         btn.disabled = true;
         try {
-          const r = await api('/api/me/bark/test', { method: 'POST', body: { device_key: form.device_key, server: form.server } });
+          const tbody = { device_key: form.device_key, server: form.server, sound: form.sound };
+          const baseEl = m.el.querySelector('#bark-public-base');
+          if (baseEl && S.cfg && S.cfg.is_admin) tbody.public_base = baseEl.value.trim();
+          const r = await api('/api/me/bark/test', { method: 'POST', body: tbody });
           if (r.ok) {
             S.err = '';
             showErr();
@@ -1449,13 +1494,18 @@
         try {
           const r = await api('/api/me/bark', { method: 'POST', body: payload });
           if (S.cfg && S.cfg.is_admin) {
-            const times = readTimes();
-            if (times.summary_time && times.cert_time) {
-              const g = await api('/api/bark/global', { method: 'POST', body: times });
-              if (g && g.global_time) {
-                r.summary_time = g.global_time.summary_time;
-                r.cert_time = g.global_time.cert_time;
-              }
+            const gv = readGlobal();
+            const gbody = { public_base: gv.public_base };
+            if (gv.summary_time) gbody.summary_time = gv.summary_time;
+            if (gv.cert_time) gbody.cert_time = gv.cert_time;
+            const g = await api('/api/bark/global', { method: 'POST', body: gbody });
+            if (g && g.global_time) {
+              r.summary_time = g.global_time.summary_time;
+              r.cert_time = g.global_time.cert_time;
+            }
+            if (g && typeof g.public_base === 'string') {
+              r.public_base = g.public_base;
+              r.icon_url = g.icon_url || '';
             }
           }
           S.cfg = r;

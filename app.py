@@ -113,7 +113,7 @@ app.register_blueprint(attachments_bp)
 app.register_blueprint(approval_bp)
 app.register_blueprint(records_bp)
 
-APP_VERSION = "2.1.4"
+APP_VERSION = "2.1.5"
 
 
 @app.get("/")
