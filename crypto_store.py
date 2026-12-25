@@ -19,6 +19,11 @@
    ``FINANCE_ATTACH_KEY_FILE``）；升级后首次启动自动把遗留明文附件加密（幂等，原明文不留存），
    附件密钥缺失且已有加密附件时拒绝启动（不生成新密钥）。公司图标目录 ``附件/brand`` 保持明文
    （登录页公开显示，不含敏感资料）。
+6. 附件目录（v2.1.7）：附件根目录默认仍是数据库同级的 ``附件/``（兼容旧部署），可用环境变量
+   ``FINANCE_ATTACH_DIR`` 指定到数据目录之外的自定义目录（Docker / NAS 用卷映射，如 ``/attachments``）；
+   ``attach_root()`` 是唯一入口，routes_attachments / routes_approval / routes_auth（公司图标）/
+   app 启动与附件加密迁移全部从它取路径。设置了自定义目录且旧 ``data/附件`` 里有文件时，启动自动
+   把旧目录复制（不移动、不修改旧目录）到新目录，并写入 ``.legacy_migrated`` 标记，避免重复复制。
 """
 import base64
 import json
@@ -44,6 +49,9 @@ ATTACH_MAGIC = b"AHJKATT1"
 ATTACH_NONCE_LEN = 12
 _ATTACH_AAD = b"ahjk-attach-v1"
 ATTACH_BRAND_DIR = "brand"  # 附件/brand 为公司图标（登录页公开显示），保持明文不加密
+# v2.1.7：附件根目录可自定义（不指定时仍为数据库同级的「附件」目录，兼容旧部署）
+ATTACH_DIR_ENV = "FINANCE_ATTACH_DIR"
+LEGACY_MIGRATED_MARKER = ".legacy_migrated"
 
 
 class CryptoError(RuntimeError):
@@ -467,6 +475,36 @@ def ensure_ready(db_path) -> dict:
 _ACTIVE_ATTACH_KEY = ""
 
 
+def _default_db_path() -> Path:
+    from db import DB_PATH  # 延迟导入，避免循环依赖
+
+    return Path(DB_PATH)
+
+
+def attach_dir_setting() -> str:
+    """环境变量 FINANCE_ATTACH_DIR 的原始值（未设置返回空串）。"""
+    return (os.environ.get(ATTACH_DIR_ENV) or "").strip()
+
+
+def attach_dir_custom() -> bool:
+    """是否通过 FINANCE_ATTACH_DIR 自定义了附件目录。"""
+    return bool(attach_dir_setting())
+
+
+def legacy_attach_root(db_path=None) -> Path:
+    """旧版附件目录：数据库同级的「附件」（v2.1.7 之前固定使用；现仅作兼容来源）。"""
+    db_path = Path(db_path) if db_path is not None else _default_db_path()
+    return db_path.resolve().parent / "附件"
+
+
+def attach_root(db_path=None) -> Path:
+    """附件根目录（唯一入口，v2.1.7）：FINANCE_ATTACH_DIR 优先，未设置时沿用数据库同级「附件」。"""
+    env = attach_dir_setting()
+    if env:
+        return Path(env).expanduser()
+    return legacy_attach_root(db_path)
+
+
 def get_active_attach_key() -> str:
     return _ACTIVE_ATTACH_KEY
 
@@ -501,8 +539,8 @@ def _read_attach_key_file(path: Path) -> str:
     return _normalize_attach_key(lines[0])
 
 
-def _iter_attachment_files(root: Path):
-    """遍历附件目录下的业务附件文件（跳过 附件/brand 公司图标、隐藏文件与临时文件），按路径排序。"""
+def _iter_attach_dir_files(root: Path):
+    """遍历附件目录下全部普通文件（跳过隐藏文件与临时文件），按路径排序。"""
     root = Path(root)
     if not root.is_dir():
         return
@@ -511,15 +549,26 @@ def _iter_attachment_files(root: Path):
         try:
             if not p.is_file():
                 continue
-            rel = p.relative_to(root)
+            p.relative_to(root)
         except (OSError, ValueError):
-            continue
-        if rel.parts and rel.parts[0] == ATTACH_BRAND_DIR:
             continue
         if p.name.startswith(".") or p.name.endswith((".tmp", ".enc_tmp")):
             continue
         found.append(p)
     for p in sorted(found, key=lambda x: str(x).lower()):
+        yield p
+
+
+def _iter_attachment_files(root: Path):
+    """遍历附件目录下的业务附件文件（跳过 附件/brand 公司图标、隐藏文件与临时文件），按路径排序。"""
+    root = Path(root)
+    for p in _iter_attach_dir_files(root):
+        try:
+            rel = p.relative_to(root)
+        except ValueError:
+            continue
+        if rel.parts and rel.parts[0] == ATTACH_BRAND_DIR:
+            continue
         yield p
 
 
@@ -538,15 +587,38 @@ def has_encrypted_attachments(attach_root) -> bool:
     return False
 
 
-def ensure_attachment_key(db_path, attach_root) -> dict:
+def _legacy_has_encrypted(attach_dir: Path, db_path) -> bool:
+    """自定义附件目录尚未迁移时，旧 data/附件 中是否已有加密附件（用于缺密钥判定，避免误生成新密钥）。"""
+    if not attach_dir_custom():
+        return False
+    root = Path(attach_dir).expanduser()
+    legacy = legacy_attach_root(db_path)
+    try:
+        if root.resolve() == legacy.resolve():
+            return False
+    except OSError:
+        pass
+    try:
+        if (root / LEGACY_MIGRATED_MARKER).exists():
+            return False
+    except OSError:
+        pass
+    return has_encrypted_attachments(legacy)
+
+
+def ensure_attachment_key(db_path, attach_dir=None) -> dict:
     """启动时确保附件密钥可用（并缓存到进程内）。
 
     - 环境变量 FINANCE_ATTACH_KEY / 密钥文件（FINANCE_ATTACH_KEY_FILE 或 data/.attach_key）存在则读取；
     - 都没有：附件目录里已有加密附件 → 抛 AttachKeyMissingError（绝不生成新密钥顶替，避免附件永久打不开）；
       没有任何加密附件（全新安装 / 旧版明文附件待迁移）→ 生成 32 字节随机密钥写入 .attach_key（权限 600）。
+    附件目录默认取 attach_root()（FINANCE_ATTACH_DIR 优先）；v2.1.7 自定义目录尚未迁移时，
+    旧 data/附件 中已有加密附件同样视为“已有加密附件”。
     """
     global _ACTIVE_ATTACH_KEY
     db_path = Path(db_path)
+    if attach_dir is None:
+        attach_dir = attach_root(db_path)
     env_key = (os.environ.get("FINANCE_ATTACH_KEY") or "").strip()
     if env_key:
         key = _normalize_attach_key(env_key)
@@ -557,7 +629,7 @@ def ensure_attachment_key(db_path, attach_root) -> dict:
         key = _read_attach_key_file(path)
         _ACTIVE_ATTACH_KEY = key
         return {"key": key, "key_present": True, "source": f"文件 {path}", "generated": False}
-    if has_encrypted_attachments(attach_root):
+    if has_encrypted_attachments(attach_dir) or _legacy_has_encrypted(attach_dir, db_path):
         raise AttachKeyMissingError(
             "附件目录中存在已加密的附件，但找不到附件密钥：请恢复附件密钥文件 "
             f"{path}（或设置环境变量 FINANCE_ATTACH_KEY）后再启动。为避免附件永久无法解密，"
@@ -579,7 +651,7 @@ def get_attach_key() -> str:
         return _ACTIVE_ATTACH_KEY
     from db import DB_PATH  # 延迟导入，避免循环依赖
 
-    info = ensure_attachment_key(DB_PATH, Path(DB_PATH).resolve().parent / "附件")
+    info = ensure_attachment_key(DB_PATH, attach_root(DB_PATH))
     return info["key"]
 
 
@@ -681,6 +753,91 @@ def migrate_attachments_encrypt(attach_root, key_hex=None) -> dict:
             except OSError:
                 pass
     return {"converted": converted, "skipped": skipped, "failed": failed}
+
+
+def migrate_legacy_attach_dir(db_path=None) -> dict:
+    """v2.1.7：设置了 FINANCE_ATTACH_DIR（附件目录移出 data/）时，首次启动把旧 data/附件 复制到新目录。
+
+    - 未设置环境变量（默认 data/附件）或新旧目录相同：不做任何事；
+    - 新目录不存在会自动创建，并做写入探测（不可写时抛 AttachmentError，启动中止）；
+    - 旧目录中存在而新目录没有的文件逐个复制（保留子目录结构）：业务附件为密文原样复制，
+      遗留明文附件加密后写入新目录，公司图标 附件/brand 明文原样复制；
+    - 新目录已有同名文件跳过、不覆盖；**旧目录原样保留，不移动、不删除**，确认新目录无误后可自行清理；
+    - 复制完成后在新目录写入 .legacy_migrated 标记，之后启动不再重复复制。
+    返回 {"custom", "root", "legacy", "copied", "skipped", "migrated"}。
+    """
+    out = {
+        "custom": bool(attach_dir_custom()),
+        "root": str(attach_root(db_path)),
+        "legacy": "",
+        "copied": 0,
+        "skipped": 0,
+        "migrated": False,
+    }
+    if not out["custom"]:
+        return out
+    root = attach_root(db_path)
+    legacy = legacy_attach_root(db_path)
+    out["root"] = str(root)
+    out["legacy"] = str(legacy)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise AttachmentError(f"无法创建自定义附件目录 {root}：{e}") from None
+    probe = root / ".write_test"
+    try:
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as e:
+        raise AttachmentError(f"自定义附件目录不可写：{root}（{e}）") from None
+    try:
+        same = root.resolve() == legacy.resolve()
+    except OSError:
+        same = False
+    if same or not legacy.is_dir():
+        return out
+    if (root / LEGACY_MIGRATED_MARKER).exists():
+        return out
+    copied = skipped = 0
+    for src in _iter_attach_dir_files(legacy):
+        try:
+            rel = src.relative_to(legacy)
+        except ValueError:
+            continue
+        dst = root / rel
+        if dst.exists():
+            skipped += 1
+            continue
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if rel.parts and rel.parts[0] == ATTACH_BRAND_DIR:
+                shutil.copy2(src, dst)
+            elif is_encrypted_attachment_file(src):
+                shutil.copy2(src, dst)
+            else:
+                # 遗留明文业务附件：加密后写入新目录；旧目录原样保留
+                write_encrypted_file(dst, src.read_bytes())
+            copied += 1
+        except Exception as e:  # noqa: BLE001
+            raise AttachmentError(
+                f"复制旧附件到自定义目录失败：{src} → {dst}（{e}）。"
+                "本次启动已中止，旧目录 data/附件 未做任何改动。"
+            ) from None
+    if copied or skipped:
+        try:
+            (root / LEGACY_MIGRATED_MARKER).write_text(
+                json.dumps({
+                    "migrated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "legacy_dir": str(legacy),
+                    "copied": copied,
+                    "skipped": skipped,
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        out.update(copied=copied, skipped=skipped, migrated=True)
+    return out
 
 
 # ---------------------------------------------------------------- rekey

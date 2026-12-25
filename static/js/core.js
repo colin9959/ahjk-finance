@@ -1332,7 +1332,16 @@
         st.items = d.attachments || [];
         st.meta = d || {};
         hintEl.textContent = attLimitText(d);
-        locEl.innerHTML = d.folder ? `存放位置：<b>data/${esc(d.folder)}</b>（Docker / NAS 为 <b>/data/${esc(d.folder)}</b>，随 data 目录一起备份）` : '';
+        if (d.folder) {
+          if (d.attach_dir_custom && d.attach_dir) {
+            const rel = String(d.folder).replace(/^附件\/?/, '');
+            locEl.innerHTML = `存放位置：<b>${esc(d.attach_dir.replace(/[\\/]+$/, '') + (rel ? '/' + rel : ''))}</b>（自定义附件目录 FINANCE_ATTACH_DIR，请与 data 目录一起备份）`;
+          } else {
+            locEl.innerHTML = `存放位置：<b>data/${esc(d.folder)}</b>（Docker / NAS 为 <b>/data/${esc(d.folder)}</b>，随 data 目录一起备份）`;
+          }
+        } else {
+          locEl.innerHTML = '';
+        }
         renderList();
       } catch (e) {
         listEl.innerHTML = `<div class="att-empty err">${ico('alert')}<div>${esc((e && e.message) || '加载失败')}</div></div>`;

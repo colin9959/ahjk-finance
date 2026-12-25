@@ -258,7 +258,12 @@ def _tx_parties(conn, cid, limit=800):
     return [{"name": r["name"], "count": r["cnt"]} for r in rows]
 
 
-def _tx_list(conn, cid, account_id=None, date_from="", date_to="", q="", typ="", party=""):
+def _tx_list(conn, cid, account_id=None, date_from="", date_to="", q="", typ="", party="", order="asc"):
+    """流水列表查询。order="asc"（默认，导出 / 重算按时间正序）或 "desc"（date DESC, id DESC）。
+
+    注意：账户余额（transactions.balance）始终按 date ASC, id ASC 计算（recalc_account_balance）；
+    流水表页面默认倒序展示时，汇总与期末余额仍按正序行计算，不受展示顺序影响。
+    """
     sql = "SELECT * FROM transactions WHERE company_id=?"
     args = [cid]
     if account_id:
@@ -282,7 +287,7 @@ def _tx_list(conn, cid, account_id=None, date_from="", date_to="", q="", typ="",
         sql += " AND (counterparty LIKE ? OR detail LIKE ? OR type LIKE ?)"
         like = f"%{q}%"
         args.extend([like, like, like])
-    sql += " ORDER BY date ASC, id ASC"
+    sql += " ORDER BY date DESC, id DESC" if order == "desc" else " ORDER BY date ASC, id ASC"
     return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
@@ -314,14 +319,20 @@ def api_transactions():
     q = clean_text(request.args.get("q"))
     typ = clean_text(request.args.get("type"))
     party = clean_text(request.args.get("party"))
+    # v2.1.7：流水表默认按时间倒序（date DESC, id DESC）；order=asc 可切回正序，非法值回退默认倒序
+    order = (request.args.get("order") or "desc").strip().lower()
+    if order not in ("asc", "desc"):
+        order = "desc"
     with db_session() as conn:
         get_company_or_404(conn, cid)
         acc = get_account_or_404(conn, aid, cid) if aid else None
         if acc:
             accounts = accounts_with_stats(conn, cid)
             acc = next((a for a in accounts if a["id"] == aid), acc)
-        rows = _tx_list(conn, cid, aid, date_from, date_to, q, typ, party)
-        summary = _tx_summary(rows, acc)
+        # 先按时间正序取数：汇总（期末余额取最后一条正序流水）与账户余额口径不受展示顺序影响
+        rows_asc = _tx_list(conn, cid, aid, date_from, date_to, q, typ, party, "asc")
+        summary = _tx_summary(rows_asc, acc)
+        rows = list(reversed(rows_asc)) if order == "desc" else rows_asc
         accounts = accounts_with_stats(conn, cid)
         parties = _tx_parties(conn, cid)
         batches = [dict(r) for r in conn.execute(
@@ -329,7 +340,7 @@ def api_transactions():
             (cid,),
         ).fetchall()]
     return jsonify(ok=True, transactions=rows, summary=summary, account=acc, accounts=accounts,
-                   parties=parties, party=party, batches=batches)
+                   parties=parties, party=party, batches=batches, order=order)
 
 
 # ---------------------------------------------------------------------------

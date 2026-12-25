@@ -740,7 +740,7 @@
     const head =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">综合部</span>证书统计</div>` +
-      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，默认<b>折叠只显示第一本</b>，点“N 本”展开。到期前 6 个月预警（蓝）、3 个月内临期（黄）、已过期标红，进入本栏目时弹窗提醒。每本证书可在「扫描件」列上传附件（存放于 data/附件/证书/）。</div></div>` +
+      `<div class="page-desc">分公司证书与人员证书两部分，手动录入并记录有效期；同一人员多本证书合并在同一序号下，默认<b>折叠只显示第一本</b>，点“N 本”展开。到期前 6 个月预警（蓝）、3 个月内临期（黄）、已过期标红，进入本栏目时弹窗提醒。每本证书可在「扫描件」列上传附件（默认存放于 data/附件/证书/，可用环境变量 FINANCE_ATTACH_DIR 自定义附件目录）。</div></div>` +
       `<div class="page-actions">` +
       (canAdd ? `<button class="btn soft" type="button" data-cert-new="company">${ico('plus')}新增公司证书</button>` : '') +
       (canAdd ? `<button class="btn soft" type="button" data-cert-new="person">${ico('plus')}新增人员证书</button>` : '') +

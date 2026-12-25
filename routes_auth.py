@@ -96,12 +96,12 @@ PUBLIC_API = {
 }
 
 # ---- 公司品牌（v1.4.5）：管理员可自定义首页左上角图标、公司名称与简称；设置后登录页左上角同步改变
-# 配置存于 app_meta 表 brand 键（JSON）；自定义图标文件存于数据目录下「附件/brand/」。
+# 配置存于 app_meta 表 brand 键（JSON）；自定义图标文件存于附件根目录下「附件/brand/」（v2.1.7 起随 FINANCE_ATTACH_DIR 走）。
 
 
 def brand_logo_dir() -> Path:
-    """品牌图标目录：与 finance.db 同级的数据目录下「附件/brand」。"""
-    return Path(DB_PATH).parent / "附件" / "brand"
+    """品牌图标目录：附件根目录下的 brand（默认 data/附件/brand，可用 FINANCE_ATTACH_DIR 指定）。"""
+    return crypto_store.attach_root() / "brand"
 
 
 def _brand_defaults() -> dict:

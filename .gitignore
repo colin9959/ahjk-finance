@@ -1,5 +1,6 @@
 # 账本数据与备份，绝不进仓库
 data/
+attachments/
 backup/
 *.db
 *.db-wal

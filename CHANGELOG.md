@@ -4,6 +4,25 @@
 
 写法约定：每个版本以 `## vX.Y.Z（日期）` 开头，正文用列表列出更新内容；发版前先在此补充当前版本章节。
 
+## v2.1.7（2026-12-25）
+
+**一、流水表默认按时间倒序（最新在前）**
+
+- 流水表（`GET /api/transactions`）默认按日期倒序排列：`ORDER BY date DESC, id DESC`（同一天多笔时后录入的排在前面）；接口新增 `order` 参数（`desc` / `asc`，缺省或非法值均为 `desc`，响应带 `"order"` 字段）。
+- 页面表头「日期」可点击切换时间正序（▲，最早在前）/ 倒序（▼，最新在前），切换后回到第 1 页；筛选栏「重置」也恢复默认倒序。
+- 汇总与分页口径不变：收入合计、支出合计、净额与期末余额（`closing_balance`）仍按时间正序计算，与展示顺序无关；每条流水的运行余额（`transactions.balance`）仍按 `date ASC, id ASC` 计算；「导出 Excel」仍按时间正序导出（忽略页面排序），导出内容与旧版一致。
+- 前端分页（`App.paginate('ledger', …)`）与合计卡、账户标签页余额不受影响。
+
+**二、附件目录移出 `data/`，支持自定义映射**
+
+- 新增环境变量 `FINANCE_ATTACH_DIR`：附件根目录（证书扫描件、合同扫描件、审批附件与 `brand/` 公司图标）不再固定为 `data/附件`，设置后全部读写该目录；路径解析统一由 `crypto_store.attach_root()` 提供（未设置时仍为数据库同级 `data/附件`，完全兼容旧部署）。
+- 本地 / GitHub 的 `docker-compose.yml`、NAS 的 `nas/docker-compose.nas.yml` 已加 `FINANCE_ATTACH_DIR: /attachments` 与卷映射 `./attachments:/attachments`（NAS 为 `/vol2/1000/docker/ahjk-finance/attachments:/attachments`）；`Dockerfile` 声明 `VOLUME ["/data", "/attachments"]`。
+- **旧 `data/附件` 自动兼容**：首次启动发现设置了 `FINANCE_ATTACH_DIR` 且旧 `data/附件` 存在时，自动把旧附件**复制**到新目录（已加密文件与 `brand/` 图标原样复制；遗留明文业务附件加密后再写入；新目录已存在同名文件则跳过不覆盖），完成后写 `.legacy_migrated` 标记（幂等，重启不重复复制），**旧目录原样保留不删除、不改动**，确认新目录附件可正常查看后可自行清理旧目录。启动日志打印「`[attach] 附件目录：…（由 FINANCE_ATTACH_DIR 指定）；已从旧目录 … 复制 N 个附件（跳过已存在 M 个…）`」。
+- 自定义目录无法创建或不可写时拒绝启动（退出码 2，日志提示「启动失败：附件目录 / 加密检查未通过」）。
+- 附件密钥 `data/.attach_key` 位置不变（仍在 `data/` 下，`FINANCE_ATTACH_KEY_FILE` / `FINANCE_ATTACH_KEY` 照常可用）；无密钥时若自定义目录或尚未迁移的旧 `data/附件` 中已有密文附件，同样拒绝启动且不生成新密钥，避免旧附件永久打不开。**备份 / 迁移时请把自定义附件目录与 `data/` 一起备份**（软件内自动备份只含 `finance.db`）。
+- 附件弹窗「存放位置」：自定义目录时显示实际绝对路径并提示 `FINANCE_ATTACH_DIR`，默认模式仍显示 `data/附件/...`；`GET / POST /api/attachments` 新增 `attach_dir`、`attach_dir_custom` 字段。
+- `APP_VERSION` 升至 `2.1.7`（`/api/health` 返回 `"version":"2.1.7"`）；本地与 NAS 的 `docker-compose` 镜像版本升至 `2.1.7`。纯配置与前后端改动，无数据库结构变更。
+
 ## v2.1.6（2026-12-24）
 
 **修正「汇总查询统计」表格显示**

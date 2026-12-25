@@ -59,7 +59,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">01</span>项目编码库</div>` +
-      `<div class="page-desc">按项目编码表导入，<b>所有公司共用同一份项目编码库</b>；编码按 AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数顺序排列，各模块选择项目编码的下拉框均支持编码 / 名称模糊搜索。项目可在「合同」列上传<b>合同扫描件</b>（存放于 data/附件/合同/[项目编码-项目名称]）。</div></div>` +
+      `<div class="page-desc">按项目编码表导入，<b>所有公司共用同一份项目编码库</b>；编码按 AHJK 开头优先，其后按字母前缀（A→B→C）、年份、尾数顺序排列，各模块选择项目编码的下拉框均支持编码 / 名称模糊搜索。项目可在「合同」列上传<b>合同扫描件</b>（默认存放于 data/附件/合同/[项目编码-项目名称]，可用环境变量 FINANCE_ATTACH_DIR 自定义附件目录）。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn" type="button" data-act="records">${ico('clock')}导入/新增记录</button>` +
       (canAdd ? `<button class="btn" type="button" data-act="import">${ico('upload')}导入项目编码表</button>` : '') +

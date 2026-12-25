@@ -32,8 +32,8 @@ COPY app.py core.py crypto_store.py db.py exports.py parsers.py routes_analysis.
 COPY templates ./templates
 COPY static ./static
 
-RUN mkdir -p /data
-VOLUME ["/data"]
+RUN mkdir -p /data /attachments
+VOLUME ["/data", "/attachments"]
 EXPOSE 8765
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

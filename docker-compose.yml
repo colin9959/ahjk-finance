@@ -19,12 +19,16 @@ services:
       FINANCE_DB_KEY_FILE: /data/.dbkey
       FINANCE_SESSION_KEY_FILE: /data/.session_key
       FINANCE_ATTACH_KEY_FILE: /data/.attach_key
+      # v2.1.7 起：附件目录移出 data，独立挂载到 /attachments（旧 data/附件 首次启动自动复制过来且原样保留）
+      FINANCE_ATTACH_DIR: /attachments
       # 经 lucky 等反向代理 + https 访问时保持开启（反代需追加 X-Forwarded-For）
       # 可选：FINANCE_TRUSTED_PROXY 填反代来源 IP，只信任该来源的转发头（不填则信任任意来源，建议 8765 仅对局域网/反代开放）
       FINANCE_TRUST_PROXY: "1"
     volumes:
       # 数据目录：DB 在 ./data/finance.db，在线备份也放这里（./data/backup）
       - ./data:/data
+      # 附件目录（v2.1.7）：证书 / 合同 / 审批附件与公司图标（brand/），可改成其他主机目录
+      - ./attachments:/attachments
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=3).status==200 else 1)"]
       interval: 30s

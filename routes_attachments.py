@@ -1,11 +1,15 @@
 # -*- coding: utf-8 -*-
 """通用附件：证书扫描件、项目合同扫描件。
 
-存储位置：数据库所在目录下的「附件」文件夹（Docker / NAS 即 /data/附件），按业务归类到子文件夹：
+存储位置：附件根目录默认是数据库所在目录下的「附件」文件夹（Docker / NAS 即 /data/附件）；
+v2.1.7 起可用环境变量 FINANCE_ATTACH_DIR 指定到数据目录之外的独立目录（如 /attachments，compose 卷映射），
+统一由 crypto_store.attach_root() 解析（routes_approval / routes_auth 公司图标 / 启动迁移同一来源）。
+按业务归类到子文件夹：
   - 项目合同：附件/合同/<项目编码-项目名称>/
   - 企业证书：附件/证书/企业资料/<证书名称>/
   - 人员证书：附件/证书/人员证书/<姓名>/<证书名称>/
-数据库 finance.db 在 data/ 下，附件与它同级放在 data/附件/，整目录拷贝 data/ 即可一起迁移。
+数据库 finance.db 在 data/ 下，默认附件与它同级放在 data/附件/；使用自定义附件目录时请与 .attach_key
+（默认仍在 data/ 下）一起备份，旧 data/附件 在首次启动时自动复制到新目录且原样保留。
 
 - 文件名用随机编号保存（避免重名与非法字符），原文件名记录在 attachments.orig_name，下载时还原。
 - 子目录名称按项目编码/名称、证书名称、人员姓名生成并清洗非法字符；旧版扁平存放的文件在上传时自动归入对应子目录。
@@ -22,7 +26,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file
 
 import crypto_store
-from db import DB_PATH, db_session, now_str
+from db import db_session, now_str
 from routes_auth import current_user_row
 
 bp = Blueprint("attachments", __name__)
@@ -79,8 +83,8 @@ OWNER_TABLE = {
 
 
 def attach_root() -> Path:
-    """附件根目录：与 finance.db 同级的「附件」文件夹（Docker / NAS 为 /data/附件）。"""
-    return Path(DB_PATH).parent / "附件"
+    """附件根目录：FINANCE_ATTACH_DIR 优先，默认数据库同级「附件」（与 crypto_store.attach_root 同一配置）。"""
+    return crypto_store.attach_root()
 
 
 def folder_for(owner_type: str) -> Path:
@@ -302,7 +306,7 @@ def _resolve_file(conn, aid):
     except ValueError:
         raise ValueError("附件路径异常")
     if not path.is_file():
-        raise ValueError("附件文件已丢失（请确认数据目录下的「附件」文件夹已随数据一起迁移）")
+        raise ValueError(f"附件文件已丢失（当前附件目录：{root}；请确认该目录已随数据一起迁移）")
     return d, path
 
 
@@ -333,6 +337,7 @@ def api_attachments_list():
         max_per_owner=MAX_PER_OWNER, max_file_mb=MAX_FILE_BYTES // (1024 * 1024),
         allowed_ext=[e.lstrip(".") for e in ALLOWED_EXTS],
         folder="/".join(["附件"] + rel_dir.split("/")),
+        attach_dir=str(attach_root()), attach_dir_custom=crypto_store.attach_dir_custom(),
     )
 
 
@@ -409,7 +414,8 @@ def api_attachment_upload():
         if rel_dir:
             _prune_empty_dirs(_dir_path(rel_dir), attach_root())
         raise
-    return jsonify(ok=True, attachments=items, count=len(items), folder="/".join(["附件"] + rel_dir.split("/")))
+    return jsonify(ok=True, attachments=items, count=len(items), folder="/".join(["附件"] + rel_dir.split("/")),
+                   attach_dir=str(attach_root()), attach_dir_custom=crypto_store.attach_dir_custom())
 
 
 @bp.get("/api/attachments/<int:aid>/view")

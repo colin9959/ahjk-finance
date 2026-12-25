@@ -55,15 +55,27 @@ def ensure_runtime_db():
     finally:
         conn.close()
     # v2.1.0：附件加密（证书 / 合同 / 审批附件）：确保附件密钥可用，并把遗留明文附件自动加密
-    attach_root = Path(DB_PATH).resolve().parent / "附件"
+    # v2.1.7：附件目录可由环境变量 FINANCE_ATTACH_DIR 指定（默认仍是数据库同级「附件」）；
+    #         设置了自定义目录时，首次启动把旧 data/附件 复制到新目录（旧目录原样保留）
+    attach_root = crypto_store.attach_root()
     try:
         ainfo = crypto_store.ensure_attachment_key(DB_PATH, attach_root)
+        mres = crypto_store.migrate_legacy_attach_dir()
     except crypto_store.CryptoError as e:
         print("=" * 56, file=sys.stderr, flush=True)
-        print("  启动失败：附件加密检查未通过", file=sys.stderr, flush=True)
+        print("  启动失败：附件目录 / 加密检查未通过", file=sys.stderr, flush=True)
         print(f"  {e}", file=sys.stderr, flush=True)
         print("=" * 56, file=sys.stderr, flush=True)
         sys.exit(2)
+    if mres.get("migrated"):
+        print(
+            f"[attach] 附件目录：{mres['root']}（由 {crypto_store.ATTACH_DIR_ENV} 指定）；"
+            f"已从旧目录 {mres['legacy']} 复制 {mres['copied']} 个附件（跳过已存在 {mres['skipped']} 个；"
+            "旧目录原样保留，确认新目录附件可正常查看后可自行清理）",
+            flush=True,
+        )
+    elif mres.get("custom"):
+        print(f"[attach] 附件目录：{mres['root']}（由 {crypto_store.ATTACH_DIR_ENV} 指定）", flush=True)
     ares = crypto_store.migrate_attachments_encrypt(attach_root)
     if ainfo.get("generated"):
         print(f"[crypto] 已生成附件密钥文件：{ainfo['source']}（请与 .dbkey 一起备份）", flush=True)
@@ -113,7 +125,7 @@ app.register_blueprint(attachments_bp)
 app.register_blueprint(approval_bp)
 app.register_blueprint(records_bp)
 
-APP_VERSION = "2.1.6"
+APP_VERSION = "2.1.7"
 
 
 @app.get("/")

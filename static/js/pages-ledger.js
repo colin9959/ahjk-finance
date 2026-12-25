@@ -7,6 +7,7 @@
 
   const state = {
     accountId: 0,
+    order: 'desc', // v2.1.7：默认按时间倒序（date DESC, id DESC）；点击表头「日期」可切换正序
     filters: { date_from: '', date_to: '', party: '', q: '', type: '' },
     data: null,
     selected: new Set(),
@@ -25,6 +26,7 @@
 
   function reset() {
     state.accountId = 0;
+    state.order = 'desc';
     state.selected.clear();
     state.data = null;
   }
@@ -50,6 +52,7 @@
       company_id: App.state.companyId,
       account_id: state.accountId || '',
       date_from: f.date_from, date_to: f.date_to, party: f.party, q: f.q, type: f.type,
+      order: state.order,
     });
     let data;
     try {
@@ -100,7 +103,7 @@
     container.innerHTML =
       `<div class="page-head">` +
       `<div><div class="page-title"><span class="num-tag">10</span>流水表</div>` +
-      `<div class="page-desc">每个银行账户独立建账；支持导入中行、建行、徽商银行等银行流水并自动识别归类，也可导入已有日常流水表。可按<b>交易方名称</b>模糊查询，导出 Excel 会带上当前筛选条件。</div></div>` +
+      `<div class="page-desc">每个银行账户独立建账；支持导入中行、建行、徽商银行等银行流水并自动识别归类，也可导入已有日常流水表。默认按日期倒序（最新在前），点击表头<b>「日期」</b>可切换正序 / 倒序；可按<b>交易方名称</b>模糊查询，导出 Excel 会带上当前筛选条件。</div></div>` +
       `<div class="page-actions">` +
       `<button class="btn ghost" type="button" data-act="batches">${ico('clock')}导入记录</button>` +
       (canAdd ? `<button class="btn" type="button" data-act="import-daily">${ico('file')}导入已有流水表</button>` : '') +
@@ -161,6 +164,7 @@
     container.querySelector('[data-act="query"]').addEventListener('click', () => applyFilters(container));
     container.querySelector('[data-act="reset"]').addEventListener('click', () => {
       state.filters = { date_from: '', date_to: '', party: '', q: '', type: '' };
+      state.order = 'desc';
       App.pagerReset('ledger');
       load(container, { full: true });
     });
@@ -249,7 +253,8 @@
         (canSelect ? `<th class="w-chk"><input type="checkbox" id="chk-all" aria-label="全选本页" title="全选本页"></th>` : '') +
         `<th class="w-idx">序号</th>` +
         (showAcc ? `<th>所属账户</th>` : '') +
-        `<th>日期</th><th>交易方名称</th><th class="num">收入</th><th class="num">支出</th><th class="num">余额</th><th>明细</th><th>类型</th><th class="right">操作</th>` +
+        `<th class="sortable active" data-sort-order title="点击切换时间排序（当前：${state.order === 'asc' ? '时间正序，最早在前' : '时间倒序，最新在前'}）"><span class="sort-label">日期</span><span class="sort-ico">${state.order === 'asc' ? '▲' : '▼'}</span></th>` +
+        `<th>交易方名称</th><th class="num">收入</th><th class="num">支出</th><th class="num">余额</th><th>明细</th><th>类型</th><th class="right">操作</th>` +
         `</tr></thead><tbody>` +
         pageRows.map((r, i) => {
           const a = App.account(r.account_id);
@@ -274,6 +279,13 @@
 
     host.innerHTML = stats + partyNotice + selBar + `<div class="card">${tableHtml}</div>`;
     App.bindPager(host, 'ledger', () => paintDyn(container));
+    // 点击表头「日期」切换时间正序 / 倒序（默认倒序：date DESC, id DESC）
+    const sortTh = host.querySelector('th[data-sort-order]');
+    if (sortTh) sortTh.addEventListener('click', () => {
+      state.order = state.order === 'desc' ? 'asc' : 'desc';
+      App.pagerReset('ledger');
+      load(container, { full: false });
+    });
     // 刷新交易方下拉联想（仅在名单变化时替换，避免打断输入）
     const dlParty = container.querySelector('#dl-party');
     if (dlParty && dlParty.dataset.sig !== partySig(data)) {
